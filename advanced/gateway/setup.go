@@ -20,7 +20,7 @@ var setupPage = template.Must(template.New("setup").Parse(`<!doctype html>
 <title>Muse 本机登录</title>
 <style>body{font:16px system-ui;margin:3rem auto;max-width:36rem;padding:0 1rem;line-height:1.6}label{display:block;margin-top:1rem}input,button{font:inherit;padding:.5rem}input{box-sizing:border-box;width:100%}button{margin-top:1rem}pre{white-space:pre-wrap;background:#eee;padding:1rem}small{color:#555}</style>
 <h1>Muse 本机 API 登录</h1>
-<p>仅用于本人已有账号。会话通过配置的私有存储按当前 Windows 用户加密保存，请以状态中的 session_saved=true 为保存成功依据。重启后会重新校验已保存会话，校验通过后 API 可用。</p>
+<p>仅用于本人已有账号。会话使用本机配置的 AES-GCM 密钥加密保存，目录通过操作系统权限保护；请以 session_saved=true 为保存成功依据。重启后会重新校验已保存会话，校验通过后 API 可用。</p>
 <p>Base URL：<code>http://127.0.0.1:18688/v1</code><br>模型：<code>muse-default</code></p>
 <button id="copy-key" type="button">复制 API Key</button>
 <span id="key-feedback" role="status"></span>

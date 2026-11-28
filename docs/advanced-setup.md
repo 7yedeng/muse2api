@@ -9,7 +9,7 @@ python scripts/init_config.py
 python scripts/run_advanced.py --build-only
 ```
 
-构建会从Go校验过的固定SDK模块下载源码到被Git忽略的`runtime/advanced-sdk`，核对原文件SHA，应用`advanced/sdk.patch`并复核结果SHA。不会读取账号、Cookie或调用模型。首次构建需要能访问Go模块；不能跳过校验，也不要把生成目录提交到仓库。
+构建会从Go校验过的固定SDK模块下载源码到被Git忽略的`runtime/advanced-sdk`，核对完整原文件清单SHA，应用`advanced/sdk.patch`并复核完整输出树SHA。重新构建也检查全部源码、go.mod/go.sum与许可文件，拒绝额外文件和改动，不只校验25份patch文件。不会读取账号、Cookie或调用模型。首次构建需要能访问Go模块；不能跳过校验，也不要把生成目录提交到仓库。校验失败时保留现场，先人工核对并将原生成目录移至自己的备份位置，再重新准备；不自动清理或覆盖未知内容。
 
 在本机私密`.env`增加自己的`MUSE2API_EMAIL`。API Key和32字节会话加密Key由初始化工具生成，不能写进聊天、公共代码或示例。保留旧文件，初始化不会覆盖。
 

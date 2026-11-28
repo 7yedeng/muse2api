@@ -66,7 +66,15 @@ python -B .\muse_project.py --manifest $P edit '保留杯子、构图和光线�
 python -B .\muse_project.py --manifest $P edit '保留两个参考图中分别指定的主体与色调' --reference $ImagePathA --reference $ImagePathB --n 1 --request-id cup-edit-002
 ```
 
-`--reference` 为本地 PNG/JPEG/WebP/GIF；`--data-image` 为图片 data URL；`--file-id` 为当前 Key 可访问的图片 file-ID；`--image-url` 为符合校验的公共 HTTPS 图片。JSON 类引用不与 multipart 本地图混用；需要混合资产时先上传本地图并用同 Key 的 file-ID。参考最多 4 张，单图最多 10 MiB，总参考最多 24 MiB。
+`--reference` 为本地 PNG/JPEG/WebP/GIF；`--data-image` 为本地图片路径，脚本读取后编码为内联 data URL；`--file-id` 为当前 Key 可访问的图片 file-ID；`--image-url` 为符合校验的公共 HTTPS 图片。JSON 类引用不与 multipart 本地图混用；需要混合资产时先上传本地图并用同 Key 的 file-ID。参考最多 4 张，单图最多 10 MiB，总参考最多 24 MiB。
+
+同一张本地图也可通过JSON内联提交，不把base64放入命令行：
+
+```powershell
+python -B .\muse_project.py --manifest $P edit '保留主体，背景改为浅灰色' --data-image $ActualImagePath --n 1 --request-id cup-edit-inline-001
+```
+
+这里的$ActualImagePath是实际图片文件路径；直接HTTP/Chat JSON才接受data URL字符串，CLI的--data-image不接data URL。
 
 视频沿用同项目，但准确指定希望延续的那张图：
 

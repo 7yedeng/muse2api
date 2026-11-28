@@ -149,6 +149,12 @@
       "rule": "non-example-ip",
       "line_sha256": "eb11c64530feb11614de43be2455af74eda9c86470927af6984496a29600a1be",
       "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_inputs.go",
+      "rule": "non-example-ip",
+      "line_sha256": "517c1cbd8975f513bdd0e9551ae0f7091cb4ac2e0a59cc9367ed03e8d4e01a8d",
+      "reason": "Reviewed deprecated 6to4 relay anycast deny-prefix; a network policy constant, not an instance address."
     }
   ]
 }

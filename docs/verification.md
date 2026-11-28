@@ -41,7 +41,7 @@ python -B scripts/audit_release.py
 
 独立advanced模块保留原App，固定认证workspace/SID/前ACK，提供项目、轮次、原RID查询恢复和文件接口。SDK从原固定模块加本项目25份实质文件patch准备；29份仅CRLF差异未加入。只在测试夹具中将长伪Cookie改短，不改上游协议行为；真实凭据没有进入源码。SDK的MIT/第三方声明和Unlicense/BSD文本保留，不宣称历史许可缺口已解决。
 
-公开模块自己的离线验证已执行：固定SDK完整测试与vet、原App完整Go测试与vet、高级网关完整Go测试与vet；根Python 21项、项目客户端57项、旧客户端23项、扩展Node 4项通过。新增覆盖单用户owner伪造拒绝、AES快照及显式旧密文只读转换、origin规范化/隔离、跨项目素材、原RID恢复和旧服务器拒绝。
+公开模块自己的离线验证已执行：固定SDK完整测试与vet、原App完整Go测试与vet、高级网关完整Go测试与vet；根Python 24项、项目客户端58项、旧客户端23项、扩展Node 4项通过。新增覆盖单用户owner伪造拒绝、AES快照及显式旧密文只读转换、origin规范化/隔离、跨项目素材、原RID恢复和旧服务器拒绝。
 
 Go假上游与Python通过真实本机HTTP联调：两份项目分配不同SID，同项目image→edit→video保持同SID和准确素材父子关系；重开manifest、旧轮次恢复及同RID重复调用不增加fake模型次数，合计4次合成创作、0次真实上游请求。Windows高级二进制构建通过，Skill元数据与文档链接检查通过。精确commit的Linux检查由本次PR的check和advanced两项CI复核；这些不是你的账号或任意云端部署的真实生成验收。
 

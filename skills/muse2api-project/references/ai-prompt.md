@@ -28,7 +28,7 @@ python -B muse_project.py --manifest <同一路径> edit <修改提示词> --fil
 python -B muse_project.py --manifest <同一路径> video <视频提示词> --reference <实际图片绝对路径> --request-id <新作品RID>
 python -B muse_project.py --manifest <同一路径> resume --request-id <原RID> --wait --timeout 900
 
-image无参考；有参考用edit。参考参数为--reference本地图、--file-id同Key文件、--data-image图片data URL、--image-url公共HTTPS图片。最多4张，每张10MiB、总24MiB；不混用本地multipart和JSON类引用。必要时按原upload规范先上传，再用真实file-ID。生成后可下载较大成品，但超过参考上限的图片不能原样再引用。视频不传n。
+image无参考；有参考用edit。参考参数为--reference本地图、--file-id同Key文件、--data-image本地图路径（脚本内联编码）、--image-url公共HTTPS图片。最多4张，每张10MiB、总24MiB；不混用本地multipart和JSON类引用。必要时按原upload规范先上传，再用真实file-ID。生成后可下载较大成品，但超过参考上限的图片不能原样再引用。视频不传n。
 
 失败与恢复必须遵守：
 1. 默认只resume原RID。已知turn/video则GET查询，缺turn-ID则GET /v1/muse/conversations/{原mcv}/operation，带原Idempotency-Key。查询404保留needs_reconciliation，停止并给我脱敏错误，不能通过POST确认“到底有没有生成”。

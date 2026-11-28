@@ -186,6 +186,18 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.project.path.exists())
         self.assertNotIn("offline-fake-key", self.project.path.read_text())
 
+    def test_data_image_is_a_local_path_encoded_as_json_with_asset_sha(self):
+        self.create()
+        path=self.project.path.parent/"reference.png"
+        path.write_bytes(PNG)
+        result=self.submit("edit",self.args("inline-001",data_image=[str(path)]))
+        self.assertEqual("completed",result["operations"][0]["state"])
+        posted=json.loads(self.media_posts()[0][3])
+        self.assertEqual(["data:image/png;base64,"+base64.b64encode(PNG).decode()],posted["input_reference"])
+        assets=p.read_json(self.project.path)["assets"]
+        self.assertEqual(str(path.resolve()),assets[0]["source_path"])
+        self.assertEqual(hashlib.sha256(PNG).hexdigest(),assets[0]["sha256"])
+
     def test_same_project_image_edit_video_one_conversation(self):
         self.create()
         first = self.submit("image", self.args())
