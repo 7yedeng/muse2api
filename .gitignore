@@ -10,6 +10,8 @@ state/
 secrets/
 client-state/
 .muse2api-client/
+.muse-cloud-api/
+.muse/
 bin/
 dist/
 release/

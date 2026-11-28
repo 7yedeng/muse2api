@@ -1,5 +1,7 @@
 # API 与调用配置
 
+本文描述原轻量兼容模式。原生创作项目、文件与多形式附件使用独立[高级模式](advanced-setup.md)，详见[高级输入输出合同](advanced-inputs.md)；两种模式的数据和媒体ID不能混用。
+
 本文描述本项目兼容层，不能作为 Meta 官方 API 合同。业务根路径默认 `http://127.0.0.1:18688/v1`。除 `GET /health` 外，业务请求需要 `Authorization: Bearer <自己的 Muse2API Key>`；Key 不放在 URL、提示词或前端代码里。
 
 ## 为调用者设置环境

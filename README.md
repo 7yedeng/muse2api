@@ -2,9 +2,11 @@
 
 将本人已经获准使用的 Muse 网页会话接到本机 HTTP API，或部署到自己的服务器，再接入兼容客户端与中转站。
 
-这是社区协议适配器，不是 Meta 官方 OpenAI API。项目默认是**单用户实例**：一个 Muse 会话、一组上游配置、一个服务 API Key。配套的浏览器扩展必须由使用者自己安装并点击授权；Skill 不会读取浏览器 Profile、密码或 Cookie。
+这是社区协议适配器，不是 Meta 官方 OpenAI API。项目默认是**单用户实例**：一个 Muse 登录会话、一组上游配置、一个服务 API Key。配套的浏览器扩展必须由使用者自己安装并点击授权；Skill 不会读取浏览器 Profile、密码或 Cookie。
 
 想让自己的 AI 助手整理并执行环境对应的完整流程，可以直接复制 [给 AI 的完整 SOP 提示词](docs/ai-prompt.md)，填写目标与环境；不要填写凭据。
+
+需要同一需求持续生图、改图和图生视频时，使用新增的[原生创作项目模式](docs/advanced-setup.md)。它是独立可运行的高级网关：固定认证工作区/SID、前轮ACK、持久operation和素材父子关系，配套[muse2api-project Skill](skills/muse2api-project/SKILL.md)。原轻量App、浏览器扩展和客户端保留，两个模式的媒体合同与数据目录不能混用。
 
 ## 项目定位与官方权益
 
@@ -31,7 +33,7 @@ python scripts/run.py
 4. 在扩展中填写本机管理端口和该授权码，点击授权。扩展只将指定的 Muse 会话 Cookie 交给本机管理端口，服务验证后以 AES-GCM 加密保存。这个流程不是官方 OAuth。
 5. 用 `python scripts/admin.py status` 检查 `ready`、`persisted`；按 [API 使用说明](docs/api.md) 为调用者配置自己的 Key，再发一条明确授权的简短文字请求验证上游。`/health` 只证明本进程可访问。
 
-默认入口：
+兼容模式默认入口：
 
 | 用途 | 地址 | 暴露范围 |
 | --- | --- | --- |
@@ -40,7 +42,7 @@ python scripts/run.py
 
 完整步骤见 [Windows / Linux 本机安装](docs/local-setup.md)、[自有服务器与域名部署](docs/server-deployment.md)。
 
-## 当前接口和边界
+## 兼容模式接口和边界
 
 | 功能 | 本项目接口 | 当前范围 |
 | --- | --- | --- |
@@ -53,9 +55,9 @@ python scripts/run.py
 
 图片默认以 `b64_json` 返回，便于标准客户端或中转站处理；选择 URL 模式时，下载地址同样需要鉴权。媒体 POST 必须带 `Idempotency-Key` 或 `X-Request-ID`。本地与服务器都不会因超时、5xx、断线、`unknown` 或重启自动再次提交生成。
 
-这版没有开放 PDF、音频或已有视频文件理解、音视频生成参考、标准 `tools/tool_calls`、任意文本 TTS，以及原生 `seconds/size/seed` 控制。未知请求字段会返回 400。提示词中的时长、画幅和音色是软要求，必须以实际文件验收。图片编辑暂不接受 multipart，远程图片 URL 也不属于当前合同。
+兼容模式没有开放 PDF、音频或已有视频文件理解、音视频生成参考、标准 `tools/tool_calls`、任意文本 TTS，以及原生 `seconds/size/seed` 控制。未知请求字段会返回 400。提示词中的时长、画幅和音色是软要求，必须以实际文件验收。图片编辑暂不接受 multipart，远程图片 URL 也不属于当前合同。
 
-`messages` 可以携带文字历史，但本版没有暴露可持续复用的原生会话资源；不同 API 请求不能据此推断共享 Muse 原生 SID。完整字段见 [API 合同](docs/api.md) 与 [能力证据分层](docs/capabilities.md)。
+`messages` 可以携带文字历史，但兼容模式没有暴露可持续复用的原生会话资源；不同 API 请求不能据此推断共享 Muse 原生 SID。完整字段见 [API 合同](docs/api.md) 与 [能力证据分层](docs/capabilities.md)。
 
 ## 三条使用路线
 
@@ -67,16 +69,17 @@ python scripts/run.py
 
 ## 配套 Skill
 
-仓库包含两份可独立安装的 Skill：
+仓库包含三份可独立安装的 Skill：
 
 - [muse2api-local](skills/muse2api-local/SKILL.md)：本机安装、显式登录授权、启动与持久化恢复。
+- [muse2api-project](skills/muse2api-project/SKILL.md)：高级网关的项目创建、生图、指定改图、视频与原任务恢复，支持自己的Base URL。
 - [muse2api-client](skills/muse2api-client/SKILL.md)：使用调用者自己的 Base URL 和 Key 进行文字、图片及视频调用，保留媒体回执并恢复下载。
 
 将所需的整个 Skill 文件夹复制到自己使用的代理所支持的技能目录，例如 `~/.codex/skills/`。安装 Skill 不会自动授权 Muse 账号；浏览器授权和 API Key 配置仍由使用者完成。[安装及用法](docs/skills.md)。
 
 ## 来源、许可与发布状态
 
-本项目参考并使用 [CoolkHz/muse-protocol-go](https://github.com/CoolkHz/muse-protocol-go)，固定依赖版本见 `go.mod`。感谢玉米须的开源分享，[分享原帖](https://x.com/0xraco/status/2116108328925622385)。代码仓库与分享来源分别保留署名，详见第三方声明。
+本项目参考并使用 [CoolkHz/muse-protocol-go](https://github.com/CoolkHz/muse-protocol-go)，固定依赖版本见 `go.mod`。感谢 [@0xraco](https://x.com/0xraco) 的开源分享，[分享原帖](https://x.com/0xraco/status/2116108328925622385)。代码仓库与分享来源分别保留署名，详见第三方声明。
 
 本项目原创适配层的许可、第三方依赖及其已知来源范围分别见 [LICENSE](LICENSE) 和 [NOTICE.md](NOTICE.md)。上游 SDK 的早期参考链仍有许可信息缺口，不能将整条来源链表述为已全部清权。本仓库不 vendor 那些参考项目的源码。
 
@@ -88,6 +91,11 @@ python scripts/run.py
 
 - [项目定位、Meta 官方关系与账号权益](docs/responsible-use.md)
 - [给 AI 的完整 SOP 提示词](docs/ai-prompt.md)
+- [高级模式安装、持久化与旧浏览器授权衔接](docs/advanced-setup.md)
+- [原生项目协议与全部控制端点](docs/advanced-protocol.md)
+- [高级网关全部输入、输出和业务端点](docs/advanced-inputs.md)
+- [连续创作调用SOP](docs/advanced-calling.md)
+- [给外部AI的项目提示词](docs/advanced-ai-prompt.md)
 - [本机安装与授权](docs/local-setup.md)
 - [API、配置与请求示例](docs/api.md)
 - [服务器、Docker、TLS 与持久化](docs/server-deployment.md)

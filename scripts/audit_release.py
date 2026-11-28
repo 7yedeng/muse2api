@@ -9,9 +9,9 @@ import re
 import stat
 import subprocess
 
-ROOT_FILES = {".gitignore", ".dockerignore", ".env.example", "Dockerfile", "LICENSE", "NOTICE.md", "README.md", "PLAN.md", "CONTRIBUTING.md", "go.mod", "go.sum"}
-ROOT_DIRS = {"cmd", "internal", "docs", "deploy", "skills", "browser-extension", "scripts", "tests", "LICENSES", ".github"}
-PRIVATE_DIRS = {"env", "private", "runtime", "data", "state", "secrets", "client-state", "vendor", "bin", "dist", "release", ".cache", ".ssh", ".codex", ".claude", "__pycache__", ".venv", "backups"}
+ROOT_FILES = {".gitignore", ".gitattributes", ".dockerignore", ".env.example", "Dockerfile", "LICENSE", "NOTICE.md", "README.md", "PLAN.md", "CONTRIBUTING.md", "go.mod", "go.sum"}
+ROOT_DIRS = {"cmd", "internal", "docs", "deploy", "skills", "browser-extension", "scripts", "tests", "LICENSES", ".github", "advanced"}
+PRIVATE_DIRS = {"env", "private", "runtime", "data", "state", "secrets", "client-state", "vendor", "bin", "dist", "release", ".cache", ".ssh", ".codex", ".claude", ".muse", ".muse-cloud-api", ".muse2api-client", "__pycache__", ".venv", "backups"}
 PRIVATE_NAMES = {"cookies.json", "session.json", "pairing.json", "identity.json", "id_rsa", "id_ed25519", "research.env"}
 PRIVATE_SUFFIXES = {".enc", ".dpapi", ".pem", ".key", ".p12", ".log", ".db", ".sqlite", ".sqlite3", ".mp4", ".mp3", ".wav", ".exe", ".zip", ".7z", ".dmp"}
 RULES = {
@@ -102,7 +102,18 @@ def git_index(root: Path) -> list[tuple[str, str, bytes]]:
 
 def inspect_index(root: Path, private_patterns: list[str]) -> dict:
     violations, manifest = [], []
-    for relative, mode, content in git_index(root):
+    items = git_index(root)
+    exemptions = {}
+    for relative, mode, content in items:
+        if relative == "scripts/audit-public-lines.json":
+            for entry in json.loads(content).get("reviewed_lines", []):
+                if entry.get("rule") not in {"non-example-ip", "cookie-header-literal", "credential-literal"} or not entry.get("reason"):
+                    raise ValueError("invalid_public_line_review")
+                if entry["rule"] in {"cookie-header-literal", "credential-literal"} and entry["file"] != "advanced/sdk.patch":
+                    raise ValueError("credential_review_limited_to_sdk_test_diff")
+                exemptions[(entry["file"], entry["rule"], entry["line_sha256"])] = entry["reason"]
+    reviewed = []
+    for relative, mode, content in items:
         problem = path_problem(relative)
         if mode not in {"100644", "100755"}:
             problem = "symlink-submodule-or-non-file"
@@ -125,11 +136,17 @@ def inspect_index(root: Path, private_patterns: list[str]) -> dict:
         except UnicodeError:
             violations.append({"file": relative, "line": 0, "rule": "non-text-source"})
             continue
-        violations.extend({"file": relative, "line": line, "rule": rule} for line, rule in inspect_text(text, private_patterns))
+        lines = text.splitlines()
+        for line, rule in inspect_text(text, private_patterns):
+            key = (relative, rule, hashlib.sha256(lines[line-1].encode()).hexdigest())
+            if key in exemptions:
+                reviewed.append({"file": relative, "line": line, "rule": rule, "reason": exemptions[key]})
+            else:
+                violations.append({"file": relative, "line": line, "rule": rule})
         manifest.append({"path": relative, "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()})
     return {"observed_at": datetime.now(timezone.utc).isoformat(), "scope": "exact_git_index",
             "passed": bool(manifest) and not violations, "file_count": len(manifest),
-            "violations": violations, "files": manifest}
+            "violations": violations, "reviewed_public_lines": reviewed, "files": manifest}
 
 
 def main():

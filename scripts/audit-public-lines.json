@@ -1,0 +1,160 @@
+{
+  "reviewed_lines": [
+    {
+      "file": "advanced/gateway/attachment_inputs_test.go",
+      "rule": "non-example-ip",
+      "line_sha256": "8ac3b679365067edce25dabc0817456dee2574737dd3d1d7445aa328e8f2a6ef",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_inputs.go",
+      "rule": "non-example-ip",
+      "line_sha256": "72761d616c27c7399ecca7f77158aea30de71555e513059566de9e5922e3d50b",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_inputs.go",
+      "rule": "non-example-ip",
+      "line_sha256": "3af82cd25253d06fb1424b92516a22b0808331eef04e627b63f15944854b4f18",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_test.go",
+      "rule": "non-example-ip",
+      "line_sha256": "e9c1159396cd0c6bfd1a2e980ae67e577a08e006e3df36ab45d09ca84cc4068e",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_test.go",
+      "rule": "non-example-ip",
+      "line_sha256": "244328a29947ad888a23dc89f21abdba6b3b29d1e2c9844f1530e740c7075601",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "cookie-header-literal",
+      "line_sha256": "aa5f8f358dfd243670da897fe2b67e8619d9b808bf2c9f59cf76b152e592ac24",
+      "reason": "Reviewed upstream fake-session test fixture or dynamic Go test-token expression in an exact SDK diff line; not a live credential."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "credential-literal",
+      "line_sha256": "23bd1ae6f8033291eb47edcb6403677dc14419833712c96c64ada7f794de0bba",
+      "reason": "Reviewed upstream fake-session test fixture or dynamic Go test-token expression in an exact SDK diff line; not a live credential."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "cookie-header-literal",
+      "line_sha256": "57342c3d4c7c5176ff511be2afc0b10419caada852cd4558cc8c8d84ac34fc51",
+      "reason": "Reviewed upstream fake-session test fixture or dynamic Go test-token expression in an exact SDK diff line; not a live credential."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "credential-literal",
+      "line_sha256": "b7629d1797a088cb142a092e84f1e1532823f0f15aebe312e215fa72bb3843f7",
+      "reason": "Reviewed upstream fake-session test fixture or dynamic Go test-token expression in an exact SDK diff line; not a live credential."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "77c3608bf88875004bd54970bcdaacb3850d4301b77590ec2ffd7f6f78645a4e",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "0847a2214aaa3486bbc5baa6664385cd37973ef9bcd2dc8d636f5bb51b5fafa5",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "24199bc3dd26f1fa597b2223eda337dd297138a4803acb4f9c26eb593fcdcfef",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "2bc4d0f615e39f3bb863338ac9f608cd6b17dff3439a3bb686b68fd5aba8f39f",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "ff0e8a3ad2c5643e5bea3b1352dd18f24564711def26b8f9eff65f9f042cdcdb",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "bde101d6ddbdf8b658681349f4e04f6551fec50b816d7e34d59db4b0b0137891",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "050985e30b29dd2ac1139aee865c12099de35af85a31667a0f8a4bd18ab3b3ff",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "57e9f4372bd1b018788ce242248a453adfd2ef8a5e9a199f7a6b7bbe3c154529",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "04929c3be13f35809b7de6fa46983fa73f9701327ac26c05736de1db0f125fb5",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "aae6ebb8e3990dff6e5fba400cb6c28327d022f8952e96e9c3949fa8f0169854",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "2668b4a724817291159c49f58523707bbb497f80156e6babe5a26be06d5dab9b",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "df50d7442fcd1089bae92ca35a1e15d21f88241051cd170c72c06beefab06eb5",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "0440993be950244399fe8b235a89c327fed04368a3597b11c81d8aba89c18158",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "c431f543e46aa6e404033c1023b875727376057edede50247fad1d0313fce19a",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "dd60b4ef8999820e6bbaebf226069ed48f46f7eeb57cfdc6d126c5cf44ae90ec",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/sdk.patch",
+      "rule": "non-example-ip",
+      "line_sha256": "eb11c64530feb11614de43be2455af74eda9c86470927af6984496a29600a1be",
+      "reason": "Reviewed SSRF-denial CIDR or injected network test fixture; no instance host or user address."
+    },
+    {
+      "file": "advanced/gateway/media_inputs.go",
+      "rule": "non-example-ip",
+      "line_sha256": "517c1cbd8975f513bdd0e9551ae0f7091cb4ac2e0a59cc9367ed03e8d4e01a8d",
+      "reason": "Reviewed deprecated 6to4 relay anycast deny-prefix; a network policy constant, not an instance address."
+    }
+  ]
+}
