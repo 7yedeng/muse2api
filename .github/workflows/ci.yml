@@ -26,3 +26,33 @@ jobs:
       - run: python -B -m unittest discover -s skills/muse2api-client/scripts -p test_muse_client.py -v
       - run: node --test browser-extension/auth.test.mjs
       - run: python -B scripts/audit_release.py
+  advanced:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: 256MiB
+      GOGC: '20'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: advanced/gateway/go.mod
+          cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -B scripts/prepare_advanced_sdk.py
+      - run: go test -p 1 ./... -count=1 -timeout 180s
+        working-directory: runtime/advanced-sdk
+      - run: go test -p 1 ./... -count=1 -timeout 180s
+        working-directory: advanced/gateway
+      - run: go vet -p 1 ./...
+        working-directory: advanced/gateway
+      - run: python -B -m unittest discover -s skills/muse2api-project/scripts/tests -v
+      - run: go test -p 1 -c -o ../../runtime/advanced-fixture.test
+        working-directory: advanced/gateway
+      - run: python -B skills/muse2api-project/scripts/verify_local_gateway.py --fixture-binary runtime/advanced-fixture.test --report runtime/advanced-http-validation.json
+      - run: python -B scripts/audit_release.py

@@ -46,3 +46,6 @@
 ```
 
 已有可用端点、只需创作时，可直接安装 [API 调用 Skill](../skills/muse2api-client/SKILL.md)；首次本机部署使用 [本机维护 Skill](../skills/muse2api-local/SKILL.md)。完整手册索引见 [README](../README.md)。
+
+
+需要同一需求持续原生会话创作时，请使用[高级项目提示词](advanced-ai-prompt.md)，先按[高级模式安装](advanced-setup.md)选择明确的实例；不把原模式的旧unknown改到新模式重做。

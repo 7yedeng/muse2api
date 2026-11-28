@@ -1,0 +1,171 @@
+# 高级原生创作项目协议
+
+实现为独立advanced网关；原兼容模式合同保持。默认单用户实例，本协议不自动提供客户账号数据库。
+
+## 1. 要解决的事情
+
+一个外部 AI 使用自己的 API Key，为一项需求创建本地项目。项目取得一个服务器签发的 `mcv-…` 会话 ID；后续图片生成、指定图片修改和视频生成，绑定到该项目的同一 Muse 原生会话。另一项独立需求创建另一份项目 manifest，取得另一条原生会话。同一个 Key 可以有多个项目。
+
+服务器持久保存 `owner → mcv → 已认证上游工作区及 SID → 每轮 ACK/资源` 的关联。调用者只收到不透明的 mcv/turn/file/video ID，不传入 Muse SID，不接触上游登录会话。API Key 是鉴权身份，不是对话 ID；会话历史与缓存也不是同一个概念。
+
+工作区绑定使用认证后 `/api/session` 本次成功返回的 `assigned + vm_id` 的带域摘要，不使用每次登录随机生成的 SDK 连接 ID、Cookie 摘要或自填邮箱。SDK 的 IdentityVerified 实际表示核对到邮箱，不等同于工作区是否已认证。2026-11-28 的只读核对确认该接口没有返回账号/邮箱，因此这里不宣称取得或验证了官方 AccountID。
+
+恢复登录或重启后，fresh 工作区标识相同就可继续原项目；工作区改变则返回 upstream_workspace_changed，不偷偷新开 SID。每次追加还会用原 SID 查询并验证前轮 user ACK，锚点缺失时不发新提示词。首次空项目尚无上游内容，首条创作使用已认证工作区建立该 SID；缺 fresh assigned/工作区证据时返回 upstream_identity_unverified。即使同一官方账号发生工作区迁移也会保守拒绝，需要另行核对迁移，不猜测二者相同。
+
+登录时的工作区检查与执行时的检查都保留：SDK 在真正取得连接 lease 后，再核对该连接的实际 VMID 与本轮 ExpectedWorkspaceID；不一致时，在 history/聊天提交之前停止。这也覆盖“登录校验后、首次生成前工作区被重新分配”的情况。新创作确认0提示词提交后可记录failed；恢复原unknown遇到该错误仍保留原unknown，不将原创作误判为未执行。
+
+当前 v1 只为 `images/generations`、`images/edits`、`videos` 绑定原生会话，能力声明为 `bound_chat: false`。旧 `chat/completions` 的文字、图片和附件理解合同保留，不能给它加本协议的会话头并假定已成为原生多轮聊天。
+
+## 2. Base URL、鉴权与身份
+
+调用器用MUSE_BASE_URL指定自己授权的入口，默认http://127.0.0.1:18688；自有域名须HTTPS，可写https://muse-api.example.com/v1。以下路径包含/v1。Authorization为调用者的Bearer Key，不把凭据放URL或prompt。
+
+默认高级网关是单用户：所有客户端共享一枚实例Key和持久owner。每个项目分配独立mcv/SID；同Key不同客户端共享权限，不构成多租户。公网请求不能指定X-Muse-Owner，默认网关会拒绝该头。owner标识存私密数据目录，不随Key字符串变化；但客户端scope包含origin和Key摘要，更换Key后的旧manifest必须核对迁移，不能绕过unknown。
+
+自建多客户中转时，只在私有内部入口显式启用MUSE2API_TRUST_RELAY_OWNER=true。受信边缘认证客户，用稳定的user/key命名空间生成64位hex owner并覆盖内部Authorization；丢弃公网owner、Cookie与任意头。内部网关Key不能发给客户。Sub2API/NewAPI/CPA需自定义控制端点、头白名单、资源归属和幂等接线，不因填一个OpenAI上游地址自动获得这些能力。
+
+## 3. 能力握手与控制端点
+
+| 方法与路径 | 用途 | 模型调用 |
+|---|---|---|
+| `GET /v1/muse/capabilities` | 查询协议版本与能力 | 0 |
+| `POST /v1/muse/conversations` | 创建项目绑定，或以原幂等身份取回绑定 | 0 |
+| `GET /v1/muse/conversations` | 列出当前 owner 的项目 | 0 |
+| `GET /v1/muse/conversations/{mcv}` | 查询项目当前 revision 与未完成轮次 | 0 |
+| `GET /v1/muse/conversations/{mcv}/operation` | 用原 Idempotency-Key 查原轮次 | 0 |
+| `GET /v1/muse/turns/{turn}` | 查询原轮次、资源及状态 | 0 |
+| `POST /v1/muse/turns/{turn}/recover` | 显式恢复原 ACK 所对应的执行结果 | 不提交新创作 |
+
+`mcv` 格式为 `mcv-` 加 48 位小写十六进制；turn 为 `mtu-` 加 48 位小写十六进制。文件为 `file-…`，视频任务为 `video-…`。示意中的省略号不能直接用于调用。路径和方法严格匹配，不使用 query 携带 Key、SID 或项目状态。
+
+能力响应至少需要：
+
+```json
+{
+  "object": "muse.capabilities",
+  "protocol_version": "muse-creative-v1",
+  "native_conversations": true,
+  "media_operations": true,
+  "operation_lookup": true,
+  "bound_chat": false,
+  "input_mode": "delta",
+  "native_recovery": true
+}
+```
+
+404、405、版本不符或所需布尔能力缺失时，项目调用器停止，不回落为重传历史的聊天请求。`GET /v1/models` 返回三个模型，只能证明该接口和当前鉴权链可用，不能证明原生会话、上游执行或媒体生成已经验收。
+
+创建项目需要单值 `Idempotency-Key`，请求为严格 JSON：
+
+```json
+{
+  "client_id": "muse-project-cli-v1",
+  "client_chat_id": "cup-lab-20261128-demo",
+  "title": "白瓷杯短片",
+  "mode": "native",
+  "input_mode": "delta"
+}
+```
+
+client_id/client_chat_id 只能用字母、数字和 `_.:-`，长度 1–128；上例仅说明格式，调用器为真实项目生成并持久保存唯一标识。title 最多 512 字节。控制 JSON 上限 8 KiB。不支持的字段会被拒绝。相同创建幂等身份和输入返回原绑定；同 owner 下相同 client_id/client_chat_id 改用另一创建身份会冲突，不偷偷新开 SID。
+
+创建成功响应 HTTP 201，`object: muse.conversation`，包含 `id`、client_id/client_chat_id/title、`mode`、`input_mode`、`revision`、`confirmed_revision`、`state`、`pending_turn_id`、created_at。首次 revision/confirmed_revision 均为 0，state 为 `pending_first_turn`。创建只持久分配 SID；首条创作才在上游实际使用这条会话。
+
+## 4. 绑定媒体请求
+
+在原有媒体请求之上增加三个单值头：
+
+```http
+Authorization: Bearer <调用者自己的Key>
+Idempotency-Key: cup-image-001
+X-Muse-Conversation-Id: <创建返回的真实mcv>
+X-Muse-Expected-Revision: 0
+```
+
+`Idempotency-Key` 是一件新作品的稳定请求 ID；不是会话 ID。建议采用调用器限制的 1–128 位字母、数字、`_.-`，同一个 Key 的全部项目中保持唯一。服务器将端点、输入、mcv、expected revision 共同纳入幂等指纹。相同身份修改任一项会冲突。
+
+绑定创作不发送 `X-Muse-Task`；非空值会被拒绝，防止客户端的标题、摘要等辅助任务意外追加进创作会话。辅助任务使用其自身的非创作调用合同，不能复用项目媒体轮次身份。
+
+| 方法与端点 | model | 输入与主要参数 | 输出 |
+|---|---|---|---|
+| `POST /v1/images/generations` | `muse-image` | prompt，n=1..4，可选图片参考；项目 CLI 无参考时用此端点 | 同步 image 对象，data 含 file_id 及 url 或 b64_json |
+| `POST /v1/images/edits` | `muse-image` | prompt，至少一张明确图片参考，n=1..4 | 同步 image 对象，data 含 file_id 及 url 或 b64_json |
+| `POST /v1/videos` | `muse-video` | prompt，可选图片参考；不传 n/response_format | 异步 video 对象及固定 video-ID |
+
+最小图片 JSON：
+
+```json
+{"model":"muse-image","prompt":"白色桌面上的白瓷杯，柔和自然光","n":1,"response_format":"url"}
+```
+
+最小编辑 JSON：
+
+```json
+{"model":"muse-image","prompt":"保留杯子与机位，把背景改成浅灰色","n":1,"response_format":"url","input_reference":[{"file_id":"上一步实际返回的file-ID"}]}
+```
+
+最小视频 JSON：
+
+```json
+{"model":"muse-video","prompt":"延续参考图，固定机位，杯边光影缓慢移动，约4秒","input_reference":[{"file_id":"选定图片实际返回的file-ID"}]}
+```
+
+以上 file-ID 为说明占位符，必须替换为同 Key 的真实图片文件 ID。修改图片要明确引用目标图片；“同一个 Muse 会话”不能代替指定父资产。视频修改在本版本中是基于提示词/图片参考的新一轮视频生成，不是对现有 MP4 进行原生剪辑或视频参考重绘。
+
+媒体接受 JSON 或 multipart/form-data。JSON 参考字段为 `input_reference`、`image_url`、`image_urls`；参考值可为单个字符串、单层数组，或带一个来源的对象 `{"url":…}` / `{"file_id":…}` / `{"b64_json":…}`。支持同 Key 图片 file-ID、符合校验的图片 data URL/编码，以及公共 HTTPS 图片；远程 URL 有 SSRF、重定向、容器与大小校验。multipart 图片文件字段为 `input_reference`、`image`、`image[]`。推荐用附带 CLI 构造，不手写二进制表单。
+
+图片参考最多 4 张，支持 PNG/JPEG/WebP/GIF；单张最多 10 MiB，总参考数据最多 24 MiB，整个媒体请求最多 36 MiB。生成后的大图下载与再次作为参考的大小限制不同：生成文件可下载，不代表超过 10 MiB 的文件可原样重新作为参考。n 是期望/返回数量上限，不保证上游严格产出该数量；视频最多选取一个可下载成品。
+
+未知字段会被拒绝。本版本没有原生 `seconds`、`size`、`seed`、工具调用或独立 TTS 接口；时长、画面比例、音轨要求可写入 prompt，但不构成硬参数保证。相同 SID 可保留上下文，不保证人物外观、音色、配乐或采样一致，也不声明无限上下文。
+
+## 5. 轮次、版本与状态
+
+每次新的创作先持久 `reserved`，再持久 `running`，最后才调用 SDK。reservation 将会话 revision 加一；只有确认的 `completed` 或 `failed` 才推进 confirmed_revision 并释放 pending。服务端按上游账号串行执行；同一会话不会并发追加轮次。不同项目也可能因该账号繁忙收到 429。
+
+| turn 状态 | 含义 | 下一步 |
+|---|---|---|
+| reserved | 已留轮次，尚未进入可执行阶段 | 查询原 turn；不要新创作 |
+| running | 原轮次正在执行或恢复 | 继续查询原 turn/video |
+| unknown | 已执行与否或产物尚不能确认，保留围栏 | 原身份查回执；有原 ACK 时可显式 recover |
+| completed | 已保存原 ACK 与可用输出 | 下载并验收；下一件新作品使用新 RID |
+| failed | 已确认失败或重启确认未派发 | 保留记录；另一次创作需要明确新需求和新 RID |
+
+会话资源 state 为 `pending_first_turn`、`ready` 或 `blocked`。下一轮发送前查询会话，要求 revision==confirmed_revision、无 pending，然后保存本轮 expected revision。出现 revision conflict 时先核对正在工作的其他调用器，不能直接加一重发。旧 turn 的 `muse.revision` 固定为该轮版本；其 confirmed_revision 不超过该轮 revision。会话当前全局版本以 GET conversation 为准。
+
+媒体响应体中的 `muse` 及允许透传的响应头包含：conversation_id / `X-Muse-Conversation-Id`、turn_id / `X-Muse-Turn-Id`、revision / `X-Muse-Revision`、confirmed_revision / `X-Muse-Confirmed-Revision`、state / `X-Muse-Turn-State`。不会返回 native SID 或原生 ACK。异常时也应保存能够校验归属的 muse 元数据。
+
+image 未完成的创建响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
+
+## 6. 查询、恢复与下载
+
+收到完整 turn-ID 后，只 GET `/v1/muse/turns/{turn}`。丢失 HTTP 响应而只有原 RID 时，调用：
+
+```http
+GET /v1/muse/conversations/{原mcv}/operation
+Authorization: Bearer <原Key>
+Idempotency-Key: <原RID>
+```
+
+404 只表示当前 owner/项目下查不到该轮，不能据此自动 POST 新创作。保留 `needs_reconciliation`，由操作者结合原回执核对。不要换 RID、Key、机器或回执目录绕过未知状态。
+
+明确要求恢复时，只 POST 原 turn 的 `/recover`，不提交 prompt 或新图片。服务器只允许未知且有已持久原 ACK 的轮次，并核对原工作区；已完成/失败返回原结果，运行中拒绝重入，缺 ACK 则 `native_ack_unavailable`。SDK 恢复按原 SID+原 user message ACK 查询和提取该轮产物，不调用 Generate 或 `/chat/stream`；底层连接仍可能鉴权、唤醒/注册节点或处理既有执行的批准，因此不能宣传成“所有上游请求都是 GET”。
+
+标准资源端点为 `GET /v1/files/{file}`、`GET /v1/files/{file}/content`、`GET /v1/videos/{video}`、`GET /v1/videos/{video}/content`。项目调用器为资源 GET 携带原 mcv，使服务器使用持久 owner 检查；不能把 URL 交给无鉴权浏览器并假定是永久公开链接。完成的图片 turn 的 result 使用 url 格式，便于恢复下载；即使原请求选择 b64_json，也仍保存 file-ID。
+
+## 7. 持久性与兼容边界
+
+Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK、幂等索引、输出 file-ID 与引用 SHA。数据目录只能由一个 writer 实例打开；服务重启时原 running 转 unknown，原 reserved 因 SDK 尚未调用而转为 failed/not_dispatched。写盘失败会停止后续更新，重载持久状态后再决定恢复，不能凭未落盘的内存结果宣告成功。
+
+本地 manifest 保存项目身份、mcv、原 RID、版本、引用/父资产 SHA、turn/video/file-ID 和下载结果；不保存 Key、Cookie、裸 SID 或 base64 正文。canonical receipt 仍位于当前用户 `~/.muse-cloud-api/<scope>/`，manifest 只是投影与引用，旧 unknown 不被覆盖为新回执。项目文件锁只保护该机器同一 manifest；跨机器仍依靠服务器串行、revision 和持久幂等。
+
+原 legacy 请求不加绑定头时沿用既有行为。旧视频有持久任务幂等；旧图片/聊天不能因此被说成已有新的持久执行幂等。旧聊天的角色历史是由适配器显式序列化进 prompt，并非本协议的原生 SID 绑定。旧附件理解可使用 PDF、WAV/MP3、MP4 的现有 Chat 文件合同；本候选未把音频/PDF/MP4 加为媒体生成参考，也没有把理解接口变成工具执行接口。
+
+这是一层非官方适配协议。账户是否有权使用对应 Muse 能力、限额、地区和会话有效期仍由上游决定；接口包装不扩张 Meta 官方账号权益。公开部署、分享或商业用途须另行核对相应许可与条款。
+
+## 8. 会话、缓存和素材不是同一层状态
+
+本协议的 mcv/SID 保存创作上下文，ACK 用来定位轮次；canonical receipt 和服务端幂等索引用来识别同一操作，文件存储保留真实素材，受信边缘的资源索引 记录资源归属/计费。它们各有用途，不能互相替代。重复 RID 返回原结果是操作去重，不代表模型提示词缓存命中。
+
+本次没有实现或宣称上游 prompt/KV cache、缓存折扣、固定缓存时长。会话历史存在不保证全部历史始终在模型当前上下文中；SDK 只预检前轮 ACK 是否还在当前 history 窗口，无法确认时停止，不偷偷新开 SID。缓存命中、同一上游账号的路由粘性，以及该账号中同一条原生会话，是三个独立条件。同一个 Key 也不会自动决定其中任一项。
+
+实现定位：`advanced/gateway/creative.go`和`creative_store.go`；SDK由`advanced/sdk.patch`构建到被Git忽略的`runtime/advanced-sdk`；项目调用器位于`skills/muse2api-project/scripts`。公开模式自己的验证记录见`docs/verification.md`，不把其他部署的成功扩大为你的账号通过。

@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# A unified patch preserves context indentation and blank context markers.
+advanced/sdk.patch -whitespace

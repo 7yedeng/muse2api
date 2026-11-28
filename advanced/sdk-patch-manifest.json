@@ -1,0 +1,134 @@
+{
+  "module": "github.com/CoolkHz/muse-protocol-go",
+  "version": "v0.0.0-20261030101003-573014e7fca5",
+  "commit": "573014e7fca56a223b58392ff19cca087e0816d0",
+  "patch_sha256": "542a7534d20fd401a3435cf9a98c9dfb18ff9d1beb26c0fb210f816c15555e78",
+  "test_credentials_sanitized": 6,
+  "files": [
+    {
+      "path": "internal/fakemuse/gateway.go",
+      "before_sha256": "22e105492fa09e806ebbdf47e1168ef03b11bd38e26dfb4a2825230527550dd3",
+      "after_sha256": "ebcd2eab8a72bcdf285d042be2608d2b4ef206a0585bb17c35026cec9f5698f6"
+    },
+    {
+      "path": "login/diagnostics_test.go",
+      "before_sha256": null,
+      "after_sha256": "fd1c6885e9278148aeb4b9ef2730dbe93a4a32e1d91ef8cf5ff9968c0441f11f"
+    },
+    {
+      "path": "login/login.go",
+      "before_sha256": "1ae5cc163ab0c7aa65fbfa28da8ce48704e30b1ba146337a8a1e32a5aae2bb6d",
+      "after_sha256": "91c28302da1c8047804b5960ab6e7fc6f336b419abe022f702e767cd4204e2d1"
+    },
+    {
+      "path": "login/login_test.go",
+      "before_sha256": "38faed84a5ccdd4f00ed586a5cf04b651618c60263d2edcf59983c421df0a5c6",
+      "after_sha256": "b357fcbb55e28c93bba5c81a2b1bbc4f57517d5b7db6f5e99ff40baad79a1b98"
+    },
+    {
+      "path": "login/password_test.go",
+      "before_sha256": "62f4e41cb7c3a7fcd3942b943ce1c00c2c431f15bdcb425f46d555b572ad1db6",
+      "after_sha256": "723ba8bd23b16d69735e415208104ec1d942a5b0f8fa4c1082649c9bbdfde836"
+    },
+    {
+      "path": "login/redirect_semantics_test.go",
+      "before_sha256": null,
+      "after_sha256": "bfac378791cc66fbf8493c9b92b63b1a074618add8fdd1503d7f68a299db2dbc"
+    },
+    {
+      "path": "login/resume.go",
+      "before_sha256": null,
+      "after_sha256": "40a6376adc5ff9c0cc10071e8a6efd70aa4af7c1643f36599a1a817b5b1550dd"
+    },
+    {
+      "path": "login/session_validation_test.go",
+      "before_sha256": null,
+      "after_sha256": "c2d86d8c3c986222c1fd030c12c813ca62228af0b0d39dcefdb3c967f5800f27"
+    },
+    {
+      "path": "login/snapshot_resume_test.go",
+      "before_sha256": null,
+      "after_sha256": "248917c7e63549991884244aaffcdfdb029e6df88a744602a85bf2e1d18093a7"
+    },
+    {
+      "path": "muse/attachments_chat.go",
+      "before_sha256": null,
+      "after_sha256": "b18618016d44bd43d281ec54c0253976c5b831d0417dd26e4fc054aac68c5b6f"
+    },
+    {
+      "path": "muse/attachments_chat_test.go",
+      "before_sha256": null,
+      "after_sha256": "80814ac3b1fd10c33483a2838e09060ace6054bbaaec5aafa330f15a9436d1ae"
+    },
+    {
+      "path": "muse/attachments_inline.go",
+      "before_sha256": null,
+      "after_sha256": "4ee596dda01801b5c4cdd364d24324e45d549a779e0d32f49ffb161c5852d394"
+    },
+    {
+      "path": "muse/bootstrap.go",
+      "before_sha256": "5b55bf49bb789f979f661184fb50ece3cf3e55dd7c4c3943a7dcee37e7d42128",
+      "after_sha256": "a90c74eeedfc699f169774d90eeb132141a2c9b7226581d2d426235657e85631"
+    },
+    {
+      "path": "muse/bootstrap_unknown_test.go",
+      "before_sha256": null,
+      "after_sha256": "329c2b6e33400dc425e5a936f2c30bd81002f09744ef90db0b6d191d248dded4"
+    },
+    {
+      "path": "muse/cold_recovery_v3_test.go",
+      "before_sha256": null,
+      "after_sha256": "930a1a7c3b3ae93de1fbc3f60fcb3d6998925e06f21b4c44dcace85dbe18f59f"
+    },
+    {
+      "path": "muse/media_url.go",
+      "before_sha256": null,
+      "after_sha256": "63bdf671443df0562de4b7c5d49f8b629acf09dea28cba84b64aeffd63f73c47"
+    },
+    {
+      "path": "muse/media_url_test.go",
+      "before_sha256": null,
+      "after_sha256": "0bce71dafac37b452e1ec19effcdde45e7f1c0776ba5e546d4b1ab18cf12ae6e"
+    },
+    {
+      "path": "muse/proto.go",
+      "before_sha256": "e28132bcc129b3d53252f826037b2e2ff084eced5180979f2efe6860e1e7ae78",
+      "after_sha256": "a988b195727b512fe524f391f80921d176e154906ea02e298e41a4d6242b579b"
+    },
+    {
+      "path": "muse/proto_completion_test.go",
+      "before_sha256": "1977a0791b31264f87ad3e59a66f4a52dc5ab98c74b8186856717efa972fed03",
+      "after_sha256": "a56a2deb4218cbf9a188ab8db4a0f56066a594184ca23aba344bbcf5a439b4af"
+    },
+    {
+      "path": "muse/proto_e2e_test.go",
+      "before_sha256": "acd2a7f2cf9370d2155d0eac87c16317ed9eff8fc04a060a6216cd21f7086e14",
+      "after_sha256": "6409e76d2c2b9bff43c20294e1e1cefae4f639f70556cd2abb13d427e8ff1b65"
+    },
+    {
+      "path": "muse/stability_test.go",
+      "before_sha256": "1d7ba7e60b3b11e32904968b719ced24e46fac5bbda3c16aea52caf0eafda86c",
+      "after_sha256": "ca244a85e20fbd23c5a770f96a3e402510154f14630685e11a3577dd9376029b"
+    },
+    {
+      "path": "muse/text_completion_v2_test.go",
+      "before_sha256": null,
+      "after_sha256": "5ef8aad0430b99242c1e544ad8be6e048e33ffc84f4203c4cebe3bbe2e9addee"
+    },
+    {
+      "path": "muse/turn_options.go",
+      "before_sha256": null,
+      "after_sha256": "301334d7be3d059936df543820a52461759b70111ef0a58f1db1d24e1537a4ec"
+    },
+    {
+      "path": "muse/turn_options_test.go",
+      "before_sha256": null,
+      "after_sha256": "da276265836461d2c191918ddd193d24b3284adcc55283099ca50570bc4824a7"
+    },
+    {
+      "path": "muse/unknown_recovery_test.go",
+      "before_sha256": null,
+      "after_sha256": "3f5a5076b6de6615404793139695a50eb5303d76038f2413343b474f49894821"
+    }
+  ]
+}

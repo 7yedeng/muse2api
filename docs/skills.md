@@ -38,3 +38,6 @@ Skill 自带标准库 Python 客户端，安装后应按 Skill 相对路径找�
 本机维护 Skill 使用明确指定的仓库及管理入口；调用 Skill 只使用调用者已配置的业务端点和 Key。两者都不搜索整个用户目录、浏览器 Profile、私人 SSH 文件或原维护者配置。
 
 私密配置、会话密文、运行媒体和客户端回执都不是 Skill 安装内容，不进入 Git 或公开 ZIP。引用图片时仅使用用户明确提供的文件；不要自动遍历和上传整个文件夹。
+
+
+新增`skills/muse2api-project`面向高级原生项目，配套scripts/muse_cloud.py和muse_project.py，使用MUSE_BASE_URL和MUSE_API_KEY。详见[高级调用SOP](advanced-calling.md)。原muse2api-local/client保持原合同，切换模式不迁移或重做旧任务。
