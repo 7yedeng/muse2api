@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -180,6 +183,10 @@ func safeErrorFields(fields safeLogFields, err error) safeLogFields {
 }
 
 func writeSafeGatewayFailure(w io.Writer, operation string, elapsed time.Duration, err error) {
+	writeSafeGatewayFailureForRequest(w, nil, operation, elapsed, err)
+}
+
+func writeSafeGatewayFailureForRequest(w io.Writer, r *http.Request, operation string, elapsed time.Duration, err error) {
 	switch operation {
 	case "chat", "image_generate", "video_generate":
 	default:
@@ -187,18 +194,31 @@ func writeSafeGatewayFailure(w io.Writer, operation string, elapsed time.Duratio
 	}
 	status, code, _ := classifyError(err)
 	entry := struct {
-		TimeUTC   string `json:"time_utc"`
-		Event     string `json:"event"`
-		Operation string `json:"operation"`
-		ElapsedMS int64  `json:"elapsed_ms"`
-		Status    int    `json:"response_status"`
-		Code      string `json:"response_code"`
+		TimeUTC              string `json:"time_utc"`
+		Event                string `json:"event"`
+		Operation            string `json:"operation"`
+		ElapsedMS            int64  `json:"elapsed_ms"`
+		Status               int    `json:"response_status"`
+		Code                 string `json:"response_code"`
+		OperationTraceSHA256 string `json:"operation_trace_sha256,omitempty"`
 		safeLogFields
 	}{time.Now().UTC().Format(time.RFC3339Nano), "muse_gateway_request_failed", operation,
-		elapsed.Milliseconds(), status, code, safeErrorFields(safeLogFields{}, err)}
+		elapsed.Milliseconds(), status, code, operationTraceSHA256(r), safeErrorFields(safeLogFields{}, err)}
 	_ = json.NewEncoder(w).Encode(entry)
+}
+
+func operationTraceSHA256(r *http.Request) string {
+	if r == nil || r.Header.Get("Idempotency-Key") == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("muse-operation-trace-v1\x00" + r.Header.Get("Idempotency-Key")))
+	return hex.EncodeToString(sum[:])
 }
 
 func logGatewayFailure(operation string, elapsed time.Duration, err error) {
 	writeSafeGatewayFailure(os.Stderr, operation, elapsed, err)
+}
+
+func logGatewayFailureForRequest(r *http.Request, operation string, elapsed time.Duration, err error) {
+	writeSafeGatewayFailureForRequest(os.Stderr, r, operation, elapsed, err)
 }

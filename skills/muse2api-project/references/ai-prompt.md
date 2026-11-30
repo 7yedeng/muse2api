@@ -12,6 +12,8 @@
 4. 在我指定的持久项目目录使用唯一绝对路径 manifest。已有 manifest 必须先 open/status 并保留原项目、Key scope、回执和未完成操作。没有 manifest 才 create。调用器会 GET /v1/muse/capabilities：必须返回 muse-creative-v1 且 native_conversations/media_operations/operation_lookup为true；缺能力就停止并说明服务器未开放，不能用聊天历史重传冒充同一个Muse会话。
 
 项目规则：
+- 对全新的 image/edit，只有能力明确 async_images:true 才由配套脚本在 JSON/multipart 增加 async:true。202 muse.turn 只是接收；保存原 turn 后只 GET，必须真实 result.data 才下载并宣告完成，默认等待900秒。中断后 resume 原 RID；缺 data 的 completed 停止核对。没有此能力保留 sync，不声称已启用异步。
+- 升级只影响新任务。旧 RID/unknown 沿用原 delivery_mode、原 body hash 和 canonical receipt；不得补 async、重算旧指纹或再次 POST。gateway_busy 是网关共享并发1，多个 Key/项目/客户端及 chat/媒体共用；429、524、5xx 或外层超时均不触发自动创作重试，先查原任务和在途状态。
 - 一项连续创作需求对应一份 manifest、一条服务器mcv会话。同Key可有多个项目；独立新需求新建另一份manifest。换AI聊天不自动新建Muse；接续时继续使用原manifest。不同客户应使用自己的独立Key，共享Key不构成客户隔离。
 - API Key只负责鉴权；mcv才是项目会话，RID是某一件作品的请求身份。不要自行指定原生Muse SID、owner、上游账号或裸ACK。
 - 当前原生项目仅支持image/edit/video，bound_chat=false。不要为项目chat、工具调用、TTS、seconds/size/seed发试探请求。旧chat/附件理解走原规范，不混入项目会话头。

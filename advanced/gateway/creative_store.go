@@ -52,6 +52,7 @@ type creativeTurn struct {
 	Endpoint        string        `json:"endpoint"`
 	Kind            string        `json:"kind"`
 	RequestedN      int           `json:"output_limit"`
+	Async           bool          `json:"async,omitempty"`
 	State           string        `json:"state"`
 	Revision        int64         `json:"revision"`
 	MessageID       string        `json:"native_message_id,omitempty"`
@@ -172,6 +173,9 @@ func validateCreativeState(state creativeState) error {
 			t.RequestedN = 1 // Early candidate-v1 snapshots did not store this field.
 		}
 		if t.RequestedN < 1 || t.RequestedN > 4 || len(t.OutputFiles) > t.RequestedN {
+			return invalid()
+		}
+		if t.Async && t.Kind != "image" {
 			return invalid()
 		}
 		switch t.Kind {
@@ -465,8 +469,15 @@ func (s *creativeStore) create(owner, binding, client, chat, title, key, fp stri
 }
 
 func (s *creativeStore) reserve(owner, cid, binding, key, fp, endpoint, kind string, expected int64, refs []creativeRef, requestedN int) (*creativeTurn, error) {
+	return s.reserveWithAsync(owner, cid, binding, key, fp, endpoint, kind, expected, refs, requestedN, false)
+}
+
+func (s *creativeStore) reserveWithAsync(owner, cid, binding, key, fp, endpoint, kind string, expected int64, refs []creativeRef, requestedN int, async bool) (*creativeTurn, error) {
 	if requestedN < 1 || requestedN > 4 || kind == "video" && requestedN != 1 {
 		return nil, &mediaInputError{400, "invalid_output_limit"}
+	}
+	if async && kind != "image" {
+		return nil, &mediaInputError{400, "unsupported_async_operation"}
 	}
 	var result *creativeTurn
 	err := s.update(func(state *creativeState) error {
@@ -500,7 +511,7 @@ func (s *creativeStore) reserve(owner, cid, binding, key, fp, endpoint, kind str
 			return &mediaInputError{429, "creative_store_capacity"}
 		}
 		c.Revision++
-		t := &creativeTurn{ID: "mtu-" + randomID(), Owner: owner, Conversation: cid, UpstreamBinding: binding, Fingerprint: fp, Endpoint: endpoint, Kind: kind, RequestedN: requestedN, State: "reserved", Revision: c.Revision, PreviousMessage: c.LastMessage, References: refs, CreatedAt: time.Now().Unix()}
+		t := &creativeTurn{ID: "mtu-" + randomID(), Owner: owner, Conversation: cid, UpstreamBinding: binding, Fingerprint: fp, Endpoint: endpoint, Kind: kind, RequestedN: requestedN, Async: async, State: "reserved", Revision: c.Revision, PreviousMessage: c.LastMessage, References: refs, CreatedAt: time.Now().Unix()}
 		if kind == "video" {
 			t.TaskID = "video-" + randomID()
 		}

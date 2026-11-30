@@ -249,7 +249,7 @@ func (g *gateway) serveCreativeAPI(w http.ResponseWriter, r *http.Request, owner
 		if !method(w, r, http.MethodGet) {
 			return
 		}
-		writeJSON(w, 200, map[string]any{"object": "muse.capabilities", "protocol_version": creativeProtocol, "native_conversations": true, "media_operations": true, "operation_lookup": true, "bound_chat": false, "input_mode": "delta", "native_recovery": true})
+		writeJSON(w, 200, map[string]any{"object": "muse.capabilities", "protocol_version": creativeProtocol, "native_conversations": true, "media_operations": true, "operation_lookup": true, "bound_chat": false, "input_mode": "delta", "native_recovery": true, "async_images": true})
 		return
 	}
 	if r.URL.Path == "/v1/muse/conversations" {
@@ -393,7 +393,11 @@ func (g *gateway) creativeMeta(op *creativeTurn) map[string]any {
 		// turn. Current conversation versions are available on the resource.
 		confirmed = min(c.Confirmed, op.Revision)
 	}
-	return map[string]any{"conversation_id": op.Conversation, "turn_id": op.ID, "revision": op.Revision, "confirmed_revision": confirmed, "state": op.State}
+	out := map[string]any{"conversation_id": op.Conversation, "turn_id": op.ID, "revision": op.Revision, "confirmed_revision": confirmed, "state": op.State}
+	if op.Async {
+		out["async"] = true
+	}
+	return out
 }
 func (g *gateway) creativeHeaders(w http.ResponseWriter, op *creativeTurn) {
 	m := g.creativeMeta(op)
@@ -451,6 +455,9 @@ func (g *gateway) creativeImage(op *creativeTurn, format string) (map[string]any
 }
 func (g *gateway) creativeTurnObject(op *creativeTurn) map[string]any {
 	out := map[string]any{"id": op.ID, "object": "muse.turn", "kind": op.Kind, "state": op.State, "muse": g.creativeMeta(op), "created_at": op.CreatedAt, "progress": op.Progress, "references": op.References}
+	if op.Async {
+		out["async"] = true
+	}
 	if op.ErrorCode != "" {
 		out["error"] = map[string]string{"code": op.ErrorCode, "message": "Inspect this original operation; no new creation was submitted."}
 	}
@@ -516,7 +523,7 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 			creativeError(w, &mediaInputError{409, "idempotency_conflict"})
 			return
 		}
-		g.writeCreativeCreation(w, op, input.ResponseFormat, false)
+		g.writeCreativeImageAdmission(w, op, input.ResponseFormat, false)
 		return
 	}
 	g.media.mu.Lock()
@@ -560,7 +567,7 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 		writeError(w, 409, "legacy_operation_conflict", "The original legacy operation owns this identity.")
 		return
 	}
-	op, err := g.creativeState().reserve(owner, cid, principal, key, fp, r.URL.Path, kind, expected, referenceInfo, max(1, input.N))
+	op, err := g.creativeState().reserveWithAsync(owner, cid, principal, key, fp, r.URL.Path, kind, expected, referenceInfo, max(1, input.N), input.Async)
 	if err != nil {
 		g.releaseMedia()
 		creativeError(w, err)
@@ -569,7 +576,7 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 	// A concurrent identical reservation is not a second dispatch.
 	if op.State != "reserved" {
 		g.releaseMedia()
-		g.writeCreativeCreation(w, op, input.ResponseFormat, false)
+		g.writeCreativeImageAdmission(w, op, input.ResponseFormat, false)
 		return
 	}
 	if err = g.creativeState().running(owner, op.ID, false); err != nil {
@@ -583,9 +590,23 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 		g.writeCreativeCreation(w, op, "url", true)
 		return
 	}
+	if input.Async {
+		go g.runCreative(op, account, input, refs, false)
+		g.writeCreativeImageAdmission(w, op, input.ResponseFormat, true)
+		return
+	}
 	g.runCreative(op, account, input, refs, false)
 	op = g.creativeState().turn(owner, op.ID)
 	g.writeCreativeCreation(w, op, input.ResponseFormat, true)
+}
+
+func (g *gateway) writeCreativeImageAdmission(w http.ResponseWriter, op *creativeTurn, format string, fresh bool) {
+	if op.Async && op.Kind == "image" && (op.State == "reserved" || op.State == "running") {
+		g.creativeHeaders(w, op)
+		writeJSON(w, 202, g.creativeTurnObject(op))
+		return
+	}
+	g.writeCreativeCreation(w, op, format, fresh)
 }
 
 func (g *gateway) writeCreativeCreation(w http.ResponseWriter, op *creativeTurn, format string, fresh bool) {

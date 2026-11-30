@@ -404,6 +404,8 @@ def multipart(fields, files, request_id=None):
     boundary = "muse-" + (hashlib.sha256(request_id.encode()).hexdigest() if request_id else uuid.uuid4().hex)
     parts = []
     for key, value in sorted(fields.items()):
+        if isinstance(value, bool):
+            value = "true" if value else "false"
         parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n').encode("utf-8"))
     for field, data, mime, filename in files:
         parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n').encode("ascii") + data + b"\r\n")
@@ -514,11 +516,29 @@ def safe_muse_meta(value):
             raise CloudError("invalid_muse_metadata", unknown=True)
     if value["confirmed_revision"] > value["revision"] or value.get("state") not in ("reserved", "running", "unknown", "failed", "completed"):
         raise CloudError("invalid_muse_metadata", unknown=True)
-    return {key: value[key] for key in ("conversation_id", "turn_id", "revision", "confirmed_revision", "state")}
+    if "async" in value and type(value["async"]) is not bool:
+        raise CloudError("invalid_muse_metadata", unknown=True)
+    clean = {key: value[key] for key in ("conversation_id", "turn_id", "revision", "confirmed_revision", "state")}
+    if value.get("async") is True:
+        clean["async"] = True
+    return clean
 
 
 def safe_ack(path, result):
+    if not isinstance(result, dict):
+        raise CloudError("invalid_creation_acknowledgement", unknown=True)
     meta = {"muse": safe_muse_meta(result["muse"])} if "muse" in result else {}
+    if result.get("object") == "muse.turn":
+        binding = meta.get("muse", {})
+        if (path not in ("/v1/images/generations", "/v1/images/edits")
+                or result.get("kind") != "image" or result.get("async") is not True
+                or binding.get("async") is not True or result.get("id") != binding.get("turn_id")
+                or result.get("state") != binding.get("state") or binding.get("revision", 0) < 1
+                or binding["state"] == "completed" and binding["confirmed_revision"] != binding["revision"]):
+            raise CloudError("invalid_creation_acknowledgement", unknown=True)
+        # A turn acknowledgement is a polling handle, never an image result.
+        return {"id": result["id"], "object": "muse.turn", "kind": "image",
+            "state": result["state"], "async": True, **meta}
     if path == "/v1/videos":
         if not isinstance(result.get("id"), str) or not re.fullmatch(r"video-[0-9a-f]{48}", result["id"]):
             raise CloudError("invalid_creation_acknowledgement", unknown=True)
@@ -695,6 +715,9 @@ class Client:
             result = self.request("POST", path, body, content_type, request_id)
             ack = safe_ack(path, result)
             if self._binding and ("muse" not in ack or ack["muse"]["conversation_id"] != self._binding["conversation_id"]):
+                raise CloudError("creation_conversation_not_confirmed", unknown=True)
+            if ack.get("object") == "muse.turn" and (not self._binding or value.get("async") is not True
+                    or ack["muse"]["revision"] != self._binding["expected_revision"] + 1):
                 raise CloudError("creation_conversation_not_confirmed", unknown=True)
         except BaseException as exc:
             record["state"] = "delivery_unknown_or_rejected"

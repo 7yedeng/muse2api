@@ -64,7 +64,8 @@ func (g *gateway) setup(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		value := map[string]any{"state": g.state, "stage": g.stage, "error": g.loginError,
 			"validation_method": g.validationMethod, "identity_verified": g.identityVerified, "diagnostics": g.loginDiagnostics,
-			"session_saved": g.sessionSaved, "session_store_state": g.sessionStoreState, "session_available": g.snapshot != nil}
+			"session_saved": g.sessionSaved, "session_store_state": g.sessionStoreState, "session_available": g.snapshot != nil,
+			"request_in_flight": g.busy}
 		g.mu.Unlock()
 		writeJSON(w, http.StatusOK, value)
 	case "/setup/start", "/setup/otp", "/setup/resume", "/setup/import-session", "/setup/key":
