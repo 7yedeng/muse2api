@@ -46,3 +46,9 @@ python -B scripts/audit_release.py
 Go假上游与Python通过真实本机HTTP联调：两份项目分配不同SID，同项目image→edit→video保持同SID和准确素材父子关系；重开manifest、旧轮次恢复及同RID重复调用不增加fake模型次数，合计4次合成创作、0次真实上游请求。Windows高级二进制构建通过，Skill元数据与文档链接检查通过。精确commit的Linux检查由本次PR的check和advanced两项CI复核；这些不是你的账号或任意云端部署的真实生成验收。
 
 发行审计读取确切Git index。网络策略CIDR、注入式网络测试URL及SDK diff中原有伪Cookie/动态token表达式触发的少数静态误报，单列在scripts/audit-public-lines.json，以文件/规则/整行SHA固定逐条复核；改一个字后不再豁免。不得借此放过provider-token、JWT、private-key或用户环境数据。
+
+## 2026-12-01 异步图片客户端本地验证
+
+新增14项离线协议回归，覆盖JSON/multipart async字段、严格202任务句柄、只GET原turn至真实图片data、缺图停止、原RID升级不重发及旧回执/指纹字节保持。真实loopback HTTP在假生成器阻塞时快速返回202，释放后GET完成，全程唯一一次图片POST。通用客户端另保留MUSE_BASE_URL规范化与origin隔离测试；个人named-Key入口不包含在公开包中。
+
+这些是本机候选/客户端验证，不代表生产部署、真实Muse生成或你自己的Key已通过。实际运行时先查async_images能力；缺少时保持旧同步模式。项目客户端检查命令：`python -B -m unittest discover -s skills/muse2api-project/scripts/tests -v`。

@@ -49,7 +49,24 @@ type mediaInput struct {
 	N              int
 	ResponseFormat string
 	Refs           []referenceSource
+	Async          bool
 }
+
+// Keep explicit false distinct from an absent field while decoding, so video
+// rejects the unsupported flag and duplicate JSON members cannot hide changes.
+type mediaAsyncFlag struct {
+	set   bool
+	value bool
+}
+
+func (flag *mediaAsyncFlag) UnmarshalJSON(raw []byte) error {
+	if flag.set || (!bytes.Equal(raw, []byte("true")) && !bytes.Equal(raw, []byte("false"))) {
+		return errors.New("async must be a single boolean")
+	}
+	flag.set, flag.value = true, bytes.Equal(raw, []byte("true"))
+	return nil
+}
+
 type mediaJSON struct {
 	Model          string          `json:"model"`
 	Prompt         string          `json:"prompt"`
@@ -58,6 +75,7 @@ type mediaJSON struct {
 	ImageURL       json.RawMessage `json:"image_url"`
 	ImageURLs      json.RawMessage `json:"image_urls"`
 	InputReference json.RawMessage `json:"input_reference"`
+	Async          mediaAsyncFlag  `json:"async"`
 }
 
 func parseMediaInput(w http.ResponseWriter, r *http.Request, kind string) (mediaInput, error) {
@@ -75,8 +93,8 @@ func parseMediaInput(w http.ResponseWriter, r *http.Request, kind string) (media
 		if decoder.Decode(&body) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 			return in, inputError("unsupported_media_request")
 		}
-		in.Model, in.Prompt = body.Model, body.Prompt
-		if kind == "video" && (body.N != nil || body.ResponseFormat != "") {
+		in.Model, in.Prompt, in.Async = body.Model, body.Prompt, body.Async.value
+		if kind == "video" && (body.N != nil || body.ResponseFormat != "" || body.Async.set) {
 			return in, inputError("unsupported_video_parameter")
 		}
 		if body.N != nil {
@@ -100,6 +118,7 @@ func parseMediaInput(w http.ResponseWriter, r *http.Request, kind string) (media
 			in.Refs = append(in.Refs, refs...)
 		}
 	case "multipart/form-data":
+		asyncSeen := false
 		reader, err := r.MultipartReader()
 		if err != nil {
 			return in, inputError("invalid_multipart")
@@ -138,6 +157,14 @@ func parseMediaInput(w http.ResponseWriter, r *http.Request, kind string) (media
 				}
 				value := string(data)
 				switch name {
+				case "async":
+					if kind == "video" {
+						return in, inputError("unsupported_video_parameter")
+					}
+					if asyncSeen || (value != "true" && value != "false") {
+						return in, inputError("invalid_async_parameter")
+					}
+					asyncSeen, in.Async = true, value == "true"
 				case "model":
 					in.Model = value
 				case "prompt":
@@ -341,7 +368,8 @@ func mediaFingerprint(in mediaInput) string {
 		Model, Prompt, Format string
 		N                     int
 		Refs                  []digestRef
-	}{in.Model, in.Prompt, in.ResponseFormat, in.N, refs})
+		Async                 bool `json:"async,omitempty"`
+	}{in.Model, in.Prompt, in.ResponseFormat, in.N, refs, in.Async})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

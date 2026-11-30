@@ -101,3 +101,5 @@ stream=false 返回 Chat Completions JSON；true 使用缓冲 SSE：可能先出
 项目控制的 capabilities、conversation、turn、operation 和 recover 端点另见协议文档。绑定后的 image/edit/video 仍使用上述媒体端点，带项目头；Chat 当前不绑定原生创作项目。登录／setup 仅本机管理，不通过公网业务入口开放。
 
 本地脚本支持 `file meta <ID>`、`file download <ID> --output <路径>` 和 `video status/wait/download`。完整下载检查与 SHA 防覆盖属于传输验收；容器通过不等于音视频完整解码或语义质量通过。报障提供时间、端点、原 RID／资源 ID、HTTP 状态和固定错误码，禁止发送 Key、Cookie、Authorization 或原始凭据文件。
+
+图片异步是高级原生项目的可选增量：实际能力 async_images:true 时，全新 image/edit 请求体可加 async:true（JSON布尔值/multipart文本true），接收202后只GET原turn至result.data再下载。上表默认同步合同不自动升级legacy图片；旧unknown不补发，视频不使用该字段。完整流程见 [项目协议](advanced-protocol.md)。

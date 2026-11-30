@@ -38,7 +38,7 @@
 
 `mcv` 格式为 `mcv-` 加 48 位小写十六进制；turn 为 `mtu-` 加 48 位小写十六进制。文件为 `file-…`，视频任务为 `video-…`。示意中的省略号不能直接用于调用。路径和方法严格匹配，不使用 query 携带 Key、SID 或项目状态。
 
-能力响应至少需要：
+基础项目能力响应如下；async_images 是可选增量，实际为 true 才使用图片异步：
 
 ```json
 {
@@ -49,7 +49,8 @@
   "operation_lookup": true,
   "bound_chat": false,
   "input_mode": "delta",
-  "native_recovery": true
+  "native_recovery": true,
+  "async_images": true
 }
 ```
 
@@ -88,8 +89,8 @@ X-Muse-Expected-Revision: 0
 
 | 方法与端点 | model | 输入与主要参数 | 输出 |
 |---|---|---|---|
-| `POST /v1/images/generations` | `muse-image` | prompt，n=1..4，可选图片参考；项目 CLI 无参考时用此端点 | 同步 image 对象，data 含 file_id 及 url 或 b64_json |
-| `POST /v1/images/edits` | `muse-image` | prompt，至少一张明确图片参考，n=1..4 | 同步 image 对象，data 含 file_id 及 url 或 b64_json |
+| `POST /v1/images/generations` | `muse-image` | prompt，n=1..4，可选图片参考；项目 CLI 无参考时用此端点 | 默认同步 image/data；能力确认并 async:true 时 202 muse.turn，GET 原 turn 取得 data |
+| `POST /v1/images/edits` | `muse-image` | prompt，至少一张明确图片参考，n=1..4 | 默认同步 image/data；能力确认并 async:true 时 202 muse.turn，GET 原 turn 取得 data |
 | `POST /v1/videos` | `muse-video` | prompt，可选图片参考；不传 n/response_format | 异步 video 对象及固定 video-ID |
 
 最小图片 JSON：
@@ -134,7 +135,7 @@ X-Muse-Expected-Revision: 0
 
 媒体响应体中的 `muse` 及允许透传的响应头包含：conversation_id / `X-Muse-Conversation-Id`、turn_id / `X-Muse-Turn-Id`、revision / `X-Muse-Revision`、confirmed_revision / `X-Muse-Confirmed-Revision`、state / `X-Muse-Turn-State`。不会返回 native SID 或原生 ACK。异常时也应保存能够校验归属的 muse 元数据。
 
-image 未完成的创建响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
+未启用 async:true 的 image 未完成重取响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
 
 ## 6. 查询、恢复与下载
 
@@ -169,3 +170,29 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 本次没有实现或宣称上游 prompt/KV cache、缓存折扣、固定缓存时长。会话历史存在不保证全部历史始终在模型当前上下文中；SDK 只预检前轮 ACK 是否还在当前 history 窗口，无法确认时停止，不偷偷新开 SID。缓存命中、同一上游账号的路由粘性，以及该账号中同一条原生会话，是三个独立条件。同一个 Key 也不会自动决定其中任一项。
 
 实现定位：`advanced/gateway/creative.go`和`creative_store.go`；SDK由`advanced/sdk.patch`构建到被Git忽略的`runtime/advanced-sdk`；项目调用器位于`skills/muse2api-project/scripts`。公开模式自己的验证记录见`docs/verification.md`，不把其他部署的成功扩大为你的账号通过。
+
+## 9. 图片异步接收与原任务查询
+
+2026-12-01 客户端与协议增量：仅当实际 `GET /v1/muse/capabilities` 返回布尔值 `async_images:true` 时启用。本文说明源码合同和调用方法，不把本机离线验证当作目标服务器已经部署或账号生成成功；生产部署和真实验收需另行确认。
+
+只对**全新 native 项目**的 `POST /v1/images/generations` 或 `/v1/images/edits` 在原请求体增加 `"async":true`。JSON 使用布尔值，multipart 使用同名文本字段 `true`，图片引用形式和限制保持原合同；继续使用原 `Idempotency-Key`、`X-Muse-Conversation-Id`、`X-Muse-Expected-Revision`，没有新增异步头或独立图片任务路由。视频不接受这个图片 async 字段。
+
+新任务先持久化原 turn 并启动该轮后台执行，立即返回 HTTP 202 的任务句柄。下面的省略 ID 是格式示意，实际必须使用响应中的完整 ID：
+
+```json
+{
+  "id":"mtu-<48hex>","object":"muse.turn","kind":"image","state":"running","async":true,
+  "muse":{"conversation_id":"mcv-<48hex>","turn_id":"mtu-<同顶层ID>",
+    "revision":1,"confirmed_revision":0,"state":"running","async":true}
+}
+```
+
+image 和 edit 的 kind 都为 image，原端点由本地操作记录绑定。初始 202 可能没有 result/data；它只证明接收了原轮次，不证明图片成功。确认版本不得超过该轮版本；极快完成时 running 快照的 confirmed_revision 也可能已达到 revision，不应硬编码减一关系。
+
+随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。完成后响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed` 且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
+
+新项目调用器对 image/edit 自动采用这个流程，首次提交后默认等待最多 900 秒，仅 GET 原 turn。等待超时或中断后继续 `resume --request-id <原RID> --wait --timeout 900`。若 turn 声称 completed 却没有真实 result.data，保存 needs_reconciliation 并停止，不能把接收 ACK 当图片，也不能再提交一份来补图。显式 --recover 仍受原 ACK 和工作区约束，本次没有增加自动 recover。
+
+每个新图片操作保存 delivery_mode 和原请求体指纹。能力升级只影响新操作：旧 RID 固定原模式；旧 manifest 没有该字段时按 sync 校验；原 unknown、canonical receipt 和原 hash 保留，不向旧请求补 async、不改 hash、不换 ID 或账本绕过未知状态。后台异步只改变 HTTP 等待方式，不增加模型并发，也不保证上游会完成。
+
+没有 async_images:true 时，新调用器兼容旧同步图片合同；省略/false 保持旧同步行为。legacy 未绑定图片不会自动成为持久 turn。同步图片可能在外层代理超时后仍占用网关执行槽；不应靠延长客户端超时或重复 POST 解决。`gateway_busy` 是网关共享执行槽繁忙：同一网关实例的 chat、图片、视频、多个 Key、项目和客户端共享并发 1；不同实例/账号的容量另行核实。429 不自动等同于 Meta 限流，524/5xx 也不能证明请求没有执行。先查询原 turn/operation 和在途状态，不自动 POST 重试。

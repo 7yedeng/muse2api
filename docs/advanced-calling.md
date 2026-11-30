@@ -2,6 +2,11 @@
 
 使用自己已授权的高级网关；先按advanced-setup.md完成服务器安装或取得自己的云端Key。旧兼容模式不具备这些控制端点，能力握手不符会停止。
 
+
+2026-12-01 异步图片客户端增量已通过本机离线回归，目标服务器是否已部署仍需现场确认。全新 image/edit 在能力明确 async_images:true 时自动提交 async:true，先接收 202 muse.turn，再只 GET 原 turn，取得真实 result.data 后下载；命令默认最多等待 900 秒。无此能力保留原同步模式，不伪装异步。
+
+旧 RID、旧 unknown 和 canonical receipt 保留原模式与原 hash，不补 async、不换 ID 或账本再 POST。`gateway_busy` 是网关共享并发 1，chat/媒体、多个 Key/项目/客户端共用执行槽；外层超时后原执行可能仍在进行。429、524 或等待中断后先恢复原操作，不自动重试创作 POST。完整响应和边界见协议中的“图片异步接收与原任务查询”。
+
 ## 1. 调用者准备
 
 需要 Python 3.10+ 和配套 `skills/muse2api-project/scripts/muse_cloud.py`、`muse_project.py`。脚本只用Python标准库；设置`MUSE_BASE_URL`为自己的HTTPS入口，默认本机`http://127.0.0.1:18688`，可带/v1；远程明文HTTP、URL凭据和跨域重定向会拒绝。使用自己实例的Key，或受信中转给该调用者签发的独立Muse Key；登录网站的密码、Meta 邮箱验证码和 API Key 是不同凭据。仅调用云端时不需要本机反代端口，也不需要服务器 SSH。
@@ -50,7 +55,7 @@ create 会先 GET `/v1/muse/capabilities`，要求 muse-creative-v1 和所需能
 python -B .\muse_project.py --manifest $P image '白色桌面上的白瓷杯，柔和自然光，无文字或品牌' --n 1 --request-id cup-image-001
 ```
 
-完成后保存输出 JSON。自动下载位置默认为 manifest 旁的 `outputs/<RID>/`；查看该轮 outputs 中的实际 output、SHA 和 result.data 中的实际 file_id。不要凭空填写 ID。
+配套新版 image/edit 会按实际能力自动选择异步或同步；202 不算图片完成，异步只查原 turn 至真实 data。完成后保存输出 JSON。自动下载位置默认为 manifest 旁的 `outputs/<RID>/`；查看该轮 outputs 中的实际 output、SHA 和 result.data 中的实际 file_id。不要凭空填写 ID。
 
 使用上一步真正返回的 file-ID 修改选定图片：
 

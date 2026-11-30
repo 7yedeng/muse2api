@@ -461,6 +461,10 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 		mediaError(w, err)
 		return
 	}
+	if input.Async {
+		mediaError(w, inputError("async_requires_creative_conversation"))
+		return
+	}
 	if r.URL.Path == "/v1/images/edits" && len(input.Refs) == 0 {
 		mediaError(w, inputError("reference_image_required"))
 		return
@@ -488,7 +492,7 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 	requestStarted := time.Now()
 	outputs, err := ms.generator.Generate(r.Context(), account, muse.GenRequest{Kind: "image", Prompt: prompt, Refs: refs, N: input.N})
 	if err != nil {
-		logGatewayFailure("image_generate", time.Since(requestStarted), err)
+		logGatewayFailureForRequest(r, "image_generate", time.Since(requestStarted), err)
 		ms.gateway.mediaAuthError(err)
 		mediaError(w, err)
 		return

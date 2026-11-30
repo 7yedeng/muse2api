@@ -20,3 +20,9 @@ description: 使用自己的 Muse 高级网关 Base URL 和 Key，持续绑定�
 交给另一个AI时可使用[完整提示词](references/ai-prompt.md)。服务器安装/授权见仓库`docs/advanced-setup.md`，普通云端调用无需SSH或网页登录。
 
 在克隆仓库的本人本机环境，可使用仓库scripts/project.py读取既有私密配置的API Key并固定调用loopback，无需把Key复制到聊天。安装的独立Skill若没有该仓库入口，仍用自己的MUSE_API_KEY和明确授权的MUSE_BASE_URL。
+
+## 图片异步接收与共享繁忙
+
+2026-12-01 异步图片客户端增量已通过本机离线回归，目标服务器是否已部署仍需现场确认。全新 image/edit 在能力明确 async_images:true 时自动提交 async:true，先接收 202 muse.turn，再只 GET 原 turn，取得真实 result.data 后下载；命令默认最多等待 900 秒。无此能力保留原同步模式，不伪装异步。
+
+旧 RID、旧 unknown 和 canonical receipt 保留原模式与原 hash，不补 async、不换 ID 或账本再 POST。`gateway_busy` 是网关共享并发 1，chat/媒体、多个 Key/项目/客户端共用执行槽；外层超时后原执行可能仍在进行。429、524 或等待中断后先恢复原操作，不自动重试创作 POST。完整响应和边界见协议中的“图片异步接收与原任务查询”。

@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -121,5 +124,28 @@ func TestSafeSDKLogSerializesConcurrentRecords(t *testing.T) {
 	}
 	if scanner.Err() != nil || count != 20 {
 		t.Fatal("concurrent logs were dropped")
+	}
+}
+
+func TestSafeGatewayRequestTraceHashesOnlyOperationKey(t *testing.T) {
+	r := httptest.NewRequest("POST", "http://localhost/v1/images/generations", strings.NewReader("private-prompt"))
+	r.Header.Set("Idempotency-Key", "private-operation-key")
+	r.Header.Set("Authorization", "Bearer private-api-key")
+	r.Header.Set("X-Muse-Owner", "private-owner")
+	var out bytes.Buffer
+	writeSafeGatewayFailureForRequest(&out, r, "image_generate", time.Millisecond, errors.New("private-error"))
+	entry := readSafeLog(t, out.Bytes())
+	sum := sha256.Sum256([]byte("muse-operation-trace-v1\x00private-operation-key"))
+	if entry["operation_trace_sha256"] != hex.EncodeToString(sum[:]) {
+		t.Fatal("request trace does not match the shared versioned digest")
+	}
+	if strings.Contains(out.String(), "private-") {
+		t.Fatal("request trace leaked a header, body or error")
+	}
+	r.Header.Del("Idempotency-Key")
+	out.Reset()
+	writeSafeGatewayFailureForRequest(&out, r, "image_generate", time.Millisecond, errors.New("private-error"))
+	if _, present := readSafeLog(t, out.Bytes())["operation_trace_sha256"]; present {
+		t.Fatal("request without an operation key acquired a trace")
 	}
 }

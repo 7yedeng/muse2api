@@ -85,6 +85,7 @@ class Project:
         self.path = supplied.resolve()
         self.client = client
         self.data = None
+        self._capabilities = None
 
     @contextmanager
     def locked(self):
@@ -111,6 +112,7 @@ class Project:
         if (value.get("protocol_version") != PROTOCOL or value.get("native_conversations") is not True
                 or value.get("media_operations") is not True or value.get("operation_lookup") is not True):
             raise cloud.CloudError("native_project_protocol_unavailable")
+        self._capabilities = value
         return value
 
     def load(self):
@@ -187,7 +189,7 @@ class Project:
         return {"manifest": str(self.path), "project_id": self.data["project_id"],
             "branch_id": self.data["branch_id"], "conversation": self.data["conversation"],
             "operations": [{key: op[key] for key in
-                ("request_id", "kind", "state", "turn_id", "video_id", "result", "outputs", "error")
+                ("request_id", "kind", "delivery_mode", "state", "turn_id", "video_id", "result", "outputs", "error")
                 if key in op} for op in self.data["operations"].values()]}
 
     def receipt(self, op):
@@ -223,8 +225,20 @@ class Project:
             raise cloud.CloudError("project_result_binding_mismatch", unknown=True)
         if meta["revision"] < op["binding"]["expected_revision"]:
             raise cloud.CloudError("project_result_revision_mismatch", unknown=True)
+        async_image = op["kind"] != "video" and op.get("delivery_mode", "sync") == "async"
+        if op["kind"] != "video" and (meta.get("async") is True) != async_image:
+            raise cloud.CloudError("project_result_delivery_mode_mismatch", unknown=True)
+        if async_image and meta["revision"] != op["binding"]["expected_revision"] + 1:
+            raise cloud.CloudError("project_result_revision_mismatch", unknown=True)
         if op.get("turn_id") and op["turn_id"] != meta["turn_id"]:
             raise cloud.CloudError("project_turn_changed", unknown=True)
+        if ack.get("object") == "muse.turn":
+            if not (op.get("state") == "completed" and op.get("result", {}).get("data")):
+                op.update(result=ack, turn_id=meta["turn_id"],
+                    state=meta["state"] if meta["state"] in ("failed", "unknown") else "in_progress")
+                self.merge_meta(meta)
+                self.save()
+            return
         op.update(result=ack, turn_id=meta["turn_id"])
         if op["kind"] == "video":
             op["video_id"] = ack["id"]
@@ -236,7 +250,8 @@ class Project:
 
     def merge_meta(self, meta):
         current = self.data["conversation"]
-        if meta["revision"] >= current["revision"]:
+        if (meta["revision"] > current["revision"] or meta["revision"] == current["revision"]
+                and meta["confirmed_revision"] >= current["confirmed_revision"]):
             current.update(revision=meta["revision"], confirmed_revision=meta["confirmed_revision"], state=meta["state"])
 
     def asset_descriptors(self, args):
@@ -295,15 +310,25 @@ class Project:
         if kind == "image" and (refs or files):
             raise cloud.CloudError("use_edit_for_image_references")
         model = "muse-video" if kind == "video" else "muse-image"
+        previous = self.data["operations"].get(rid)
+        # The original wire mode is part of the intent. A capability upgrade
+        # must never change the body or fingerprint of an existing request ID.
+        delivery_mode = None
+        if kind != "video":
+            delivery_mode = previous.get("delivery_mode", "sync") if previous else (
+                "async" if (self._capabilities or {}).get("async_images") is True else "sync")
+            if delivery_mode not in ("sync", "async"):
+                raise cloud.CloudError("project_invalid_delivery_mode")
         value = {"model": model, "prompt": args.prompt}
         if refs:
             value["input_reference"] = refs
         if kind != "video":
             value.update(n=args.n, response_format="url")
+            if delivery_mode == "async":
+                value["async"] = True
         path = "/v1/videos" if kind == "video" else "/v1/images/edits" if kind == "edit" else "/v1/images/generations"
         body = cloud.multipart(value, files, rid)[0] if files else cloud.canonical(value)
         intent_sha = digest(path.encode() + b"\0" + body)
-        previous = self.data["operations"].get(rid)
         if previous:
             if previous["intent_sha256"] != intent_sha or previous["kind"] != kind:
                 raise cloud.CloudError("project_request_id_input_changed")
@@ -322,6 +347,8 @@ class Project:
             "input": {"model": model, "prompt": args.prompt, "n": getattr(args, "n", 1), "assets": assets},
             "canonical_receipt": {"scope_sha256": self.client.scope, "request_id_sha256": digest(rid.encode())},
             "output_dir": str(output_dir), "outputs": []}
+        if delivery_mode is not None:
+            op["delivery_mode"] = delivery_mode
         self.data["operations"][rid] = op
         self.save()
         try:
@@ -337,16 +364,22 @@ class Project:
             raise
         if op["state"] == "completed":
             self.download(op)
+        elif delivery_mode == "async":
+            return self.resume(request_id=rid, wait=True, timeout=900, check_capabilities=False)
         return self.summary()
 
     def turn_meta(self, value, op):
         raw = value.get("muse")
         if raw is None:
-            raw = {key: value.get(key) for key in ("conversation_id", "revision", "confirmed_revision", "state")}
+            raw = {key: value[key] for key in ("conversation_id", "revision", "confirmed_revision", "state", "async") if key in value}
             raw["turn_id"] = value.get("id")
         meta = cloud.safe_muse_meta(raw)
         if meta["conversation_id"] != self.data["conversation"]["id"] or meta["turn_id"] != op["turn_id"]:
             raise cloud.CloudError("project_turn_binding_mismatch", unknown=True)
+        if op["kind"] != "video" and op.get("delivery_mode", "sync") == "async":
+            if meta.get("async") is not True or meta["revision"] != op["binding"]["expected_revision"] + 1:
+                raise cloud.CloudError("project_turn_binding_mismatch", unknown=True)
+            cloud.safe_ack(op["path"], value)
         return meta
 
     def resume(self, request_id=None, *, recover=False, wait=False, timeout=900, output_dir=None, check_capabilities=True):
@@ -404,6 +437,9 @@ class Project:
             result = value.get("result")
             if result is None and (value.get("data") or str(value.get("id", "")).startswith("video-")):
                 result = value
+            if (op.get("delivery_mode") == "async" and isinstance(result, dict) and "muse" in result
+                    and cloud.safe_muse_meta(result["muse"]) != meta):
+                raise cloud.CloudError("project_result_binding_mismatch", unknown=True)
             self.restore_missing_receipt(op, meta, result)
             if isinstance(result, dict) and (result.get("data") or op["kind"] == "video" and result.get("id")):
                 self.accept(op, {**result, "muse": meta})
@@ -425,7 +461,11 @@ class Project:
                     self.save()
                     return self.summary()
                 op["state"] = "completed" if state == "completed" and meta["state"] == "completed" else "in_progress"
-            elif meta["state"] == "completed" and op.get("result"):
+            elif meta["state"] == "completed":
+                if not isinstance(result, dict) or not result.get("data"):
+                    op.update(state="needs_reconciliation", error="project_completed_image_result_missing")
+                    self.save()
+                    raise cloud.CloudError("project_completed_image_result_missing", unknown=True)
                 op["state"] = "completed"
             else:
                 op["state"] = "in_progress"
