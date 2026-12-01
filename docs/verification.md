@@ -52,3 +52,11 @@ Go假上游与Python通过真实本机HTTP联调：两份项目分配不同SID�
 新增14项离线协议回归，覆盖JSON/multipart async字段、严格202任务句柄、只GET原turn至真实图片data、缺图停止、原RID升级不重发及旧回执/指纹字节保持。真实loopback HTTP在假生成器阻塞时快速返回202，释放后GET完成，全程唯一一次图片POST。通用客户端另保留MUSE_BASE_URL规范化与origin隔离测试；个人named-Key入口不包含在公开包中。
 
 这些是本机候选/客户端验证，不代表生产部署、真实Muse生成或你自己的Key已通过。实际运行时先查async_images能力；缺少时保持旧同步模式。项目客户端检查命令：`python -B -m unittest discover -s skills/muse2api-project/scripts/tests -v`。
+
+## 2026-12-01 媒体输出意图与原生失败日志本地验证
+
+高级网关在新媒体派发时补充输出类型、图片数量和真实文件要求，图片明确要求单张静态图，含参考时明确编辑或变换，视频明确要求视频。原始提示词、参考字节与 MIME、输入指纹及原生选项保留；聊天、旧 RID、旧 unknown 和原 ACK 恢复不重发。原生轮次新增固定字段失败日志，覆盖 SDK 错误、缺少匹配媒体、文件登记失败和缺少 ACK，测试确认日志不包含合成的原生 SID、ACK、owner、提示词、私密地址或原始错误文本。
+
+本次先在 `GOPROXY=off`、`GOSUMDB=off` 下执行 `python -B scripts/prepare_advanced_sdk.py`，固定 SDK 完整树与补丁校验通过，SDK 补丁和清单未改。在同样离线配置下，高级网关 `go test -p 1 ./... -count=1 -timeout=180s` 与 `go vet -p 1 ./...` 通过；原有同步/异步指纹固定夹具保持不变。另执行 Python `test_documentation.py` 2 项、`test_advanced_release.py` 3 项、`test_sdk_tree.py` 3 项，共 8 项通过。
+
+媒体派发和恢复测试使用内存 HTTP 记录器、本地临时存储与 fake SDK，没有配置真实上游账号、调用真实创作接口或生成作品。这些结果只验证公开源码的本地行为，不代表已部署，也不代表真实上游已按新提示词生成静态图片；提示词约束仍须由之后获授权的实际产物验收确认。unknown 仍保留原身份和围栏，只查询或显式恢复原操作。

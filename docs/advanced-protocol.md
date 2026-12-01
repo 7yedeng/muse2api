@@ -121,6 +121,8 @@ X-Muse-Expected-Revision: 0
 
 未知字段会被拒绝。本版本没有原生 `seconds`、`size`、`seed`、工具调用或独立 TTS 接口；时长、画面比例、音轨要求可写入 prompt，但不构成硬参数保证。相同 SID 可保留上下文，不保证人物外观、音色、配乐或采样一致，也不声明无限上下文。
 
+新派发的图片生成和改图会在原提示词之后补充输出要求：明确静态 image、请求的数量、返回真实图片文件，有参考图时明确按参考编辑或变换；视频会明确 video 及真实视频文件。原提示词、参考文件、输入指纹和幂等身份保持原样。这是适配器发送给上游的文字约束，没有增加原生媒体 `mode`、`seconds` 等硬参数，也不保证上游一定按数量或类型完成；仍须核对实际媒体。该补充只用于新创作派发，不会重写旧 RID、旧 unknown 或 recover 的原轮次。
+
 ## 5. 轮次、版本与状态
 
 每次新的创作先持久 `reserved`，再持久 `running`，最后才调用 SDK。reservation 将会话 revision 加一；只有确认的 `completed` 或 `failed` 才推进 confirmed_revision 并释放 pending。服务端按上游账号串行执行；同一会话不会并发追加轮次。不同项目也可能因该账号繁忙收到 429。
@@ -136,6 +138,8 @@ X-Muse-Expected-Revision: 0
 会话资源 state 为 `pending_first_turn`、`ready` 或 `blocked`。下一轮发送前查询会话，要求 revision==confirmed_revision、无 pending，然后保存本轮 expected revision。出现 revision conflict 时先核对正在工作的其他调用器，不能直接加一重发。旧 turn 的 `muse.revision` 固定为该轮版本；其 confirmed_revision 不超过该轮 revision。会话当前全局版本以 GET conversation 为准。
 
 媒体响应体中的 `muse` 及允许透传的响应头包含：conversation_id / `X-Muse-Conversation-Id`、turn_id / `X-Muse-Turn-Id`、revision / `X-Muse-Revision`、confirmed_revision / `X-Muse-Confirmed-Revision`、state / `X-Muse-Turn-State`。不会返回 native SID 或原生 ACK。异常时也应保存能够校验归属的 muse 元数据。
+
+原生轮次执行失败或产物无法确认时，网关向标准错误输出写入固定字段的诊断事件，保留公开 turn/mcv、生成或恢复阶段、耗时、固定终态与原因类别；SDK 原始错误只转换为允许的类别和标记。日志不输出原生 SID、ACK、owner、提示词、资源地址或原始错误文本。日志不会改变 unknown 围栏或触发重放；出现匹配媒体缺失时仍保留原操作并按原身份查询。
 
 未启用 async:true 的 image 未完成重取响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
 

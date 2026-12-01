@@ -642,6 +642,7 @@ func (g *gateway) writeCreativeCreation(w http.ResponseWriter, op *creativeTurn,
 }
 
 func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input mediaInput, refs []muse.RefImage, recovering bool) {
+	started := time.Now()
 	defer g.releaseMedia()
 	ctx, cancel := context.WithTimeout(g.ctx, 12*time.Minute)
 	defer cancel()
@@ -659,10 +660,7 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 	} else {
 		c := g.creativeState().conversation(op.Owner, op.Conversation)
 		ctx = muse.WithTurn(ctx, muse.TurnOptions{SessionID: c.NativeSID, ExpectedWorkspaceID: expectedWorkspace, PreviousMessageID: op.PreviousMessage, OnAccepted: func(id string) error { return g.creativeState().accepted(op.Owner, op.ID, id) }})
-		prompt := input.Prompt
-		if input.N > 1 {
-			prompt += fmt.Sprintf("\nGenerate exactly %d images; return actual generated files.", input.N)
-		}
+		prompt := mediaIntentPrompt(input.Prompt, op.Kind, max(1, input.N), len(refs))
 		outputs, err = g.media.generator.Generate(ctx, account, muse.GenRequest{Kind: op.Kind, Prompt: prompt, Refs: refs, N: max(1, input.N), OnProgress: func(percent int) { _ = g.creativeState().progress(op.Owner, op.ID, percent) }})
 	}
 	if err != nil {
@@ -679,6 +677,7 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 				state = "failed" // SDK checked before any new prompt was sent.
 			}
 		}
+		logCreativeFailure(op, recovering, time.Since(started), state, code, "sdk_error", err)
 		_ = g.creativeState().finish(op.Owner, op.ID, state, code, nil)
 		return
 	}
@@ -712,6 +711,18 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 	// Successful generation without a persisted ACK is not safe to append after.
 	current := g.creativeState().turn(op.Owner, op.ID)
 	if err != nil || len(ids) == 0 || current == nil || current.MessageID == "" {
+		reason := "media_output_missing"
+		switch {
+		case err != nil:
+			reason = "output_registration_failed"
+		case len(ids) == 0 && len(outputs) > 0:
+			reason = "matching_media_missing"
+		case current == nil:
+			reason = "turn_state_missing"
+		case current.MessageID == "":
+			reason = "accepted_message_missing"
+		}
+		logCreativeFailure(op, recovering, time.Since(started), "unknown", "creative_result_unconfirmed", reason, err)
 		_ = g.creativeState().finish(op.Owner, op.ID, "unknown", "creative_result_unconfirmed", ids)
 		return
 	}
