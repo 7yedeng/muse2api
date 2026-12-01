@@ -223,7 +223,7 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 	ctx, cancel := context.WithTimeout(ms.gateway.ctx, 12*time.Minute)
 	defer cancel()
 	requestStarted := time.Now()
-	outputs, err := ms.generator.Generate(ctx, account, muse.GenRequest{Kind: "video", Prompt: input.Prompt, Refs: refs, N: 1, Timeout: 10 * time.Minute, OnProgress: func(percent int) {
+	outputs, err := ms.generator.Generate(ctx, account, muse.GenRequest{Kind: "video", Prompt: mediaIntentPrompt(input.Prompt, "video", 1, len(refs)), Refs: refs, N: 1, Timeout: 10 * time.Minute, OnProgress: func(percent int) {
 		if percent >= 100 {
 			percent = 99
 		}

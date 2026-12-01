@@ -485,10 +485,7 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "bound_operation_requires_context", "Query the original creative turn; no generation was submitted.")
 		return
 	}
-	prompt := input.Prompt
-	if input.N > 1 {
-		prompt += "\nGenerate exactly " + string(rune('0'+input.N)) + " images; return the actual generated files."
-	}
+	prompt := mediaIntentPrompt(input.Prompt, "image", input.N, len(refs))
 	requestStarted := time.Now()
 	outputs, err := ms.generator.Generate(r.Context(), account, muse.GenRequest{Kind: "image", Prompt: prompt, Refs: refs, N: input.N})
 	if err != nil {
