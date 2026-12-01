@@ -488,15 +488,36 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 	prompt := mediaIntentPrompt(input.Prompt, "image", input.N, len(refs))
 	requestStarted := time.Now()
 	outputs, err := ms.generator.Generate(r.Context(), account, muse.GenRequest{Kind: "image", Prompt: prompt, Refs: refs, N: input.N})
+	outputs, err = absorbMediaTypeMismatch(outputs, err)
 	if err != nil {
 		logGatewayFailureForRequest(r, "image_generate", time.Since(requestStarted), err)
 		ms.gateway.mediaAuthError(err)
 		mediaError(w, err)
 		return
 	}
+	chosen, mismatch := selectContractMedia("image", outputs)
+	if mismatch {
+		chosen = limitMedia(chosen, input.N)
+		observed := []map[string]any{}
+		for _, output := range chosen {
+			record, regErr := ms.registerOutput(owner, output)
+			if regErr != nil {
+				continue
+			}
+			item := map[string]any{"file_id": record.ID, "kind": observedKindCategory([]muse.Media{{Mime: record.Mime}}), "mime": record.Mime, "url": "/v1/files/" + record.ID + "/content"}
+			observed = append(observed, item)
+		}
+		if len(observed) > 0 {
+			out := errorValue("media_type_mismatch", mediaTypeMismatchMessage)
+			out["output_contract"] = "mismatched"
+			out["observed_media"] = observed
+			writeJSON(w, 409, out)
+			return
+		}
+	}
 	data := []map[string]any{}
-	for _, output := range outputs {
-		if !strings.HasPrefix(output.Mime, "image/") {
+	for _, output := range chosen {
+		if mismatch || !strings.HasPrefix(output.Mime, "image/") {
 			continue
 		}
 		record, err := ms.registerOutput(owner, output)

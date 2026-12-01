@@ -378,6 +378,10 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 }
 
 func classifyError(err error) (int, string, string) {
+	var mismatch *muse.MediaTypeMismatch
+	if errors.As(err, &mismatch) {
+		return http.StatusConflict, "media_type_mismatch", mediaTypeMismatchMessage
+	}
 	var noRetry *muse.NoRetry
 	if errors.As(err, &noRetry) {
 		return http.StatusConflict, "upstream_state_unknown", "The task may already have reached Muse or produced output. No retry was made; do not automatically replay."

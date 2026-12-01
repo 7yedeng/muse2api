@@ -188,6 +188,7 @@ python -B .\muse_project.py --manifest $P resume --request-id cup-video-001 --ou
 | upstream_workspace_changed | 当前工作区与原项目不同；恢复原工作区或另行核对迁移，不新开SID冒充续接 |
 | revision conflict / gateway busy | 核对原项目及其他调用器，不直接加版本或重发 |
 | unknown 且有原 ACK，明确要求恢复原结果 | 对原 RID 使用一次显式 --recover |
+| `output_contract=mismatched` 或 `media_type_mismatch` | 轮次已结束但上游交了另一种媒体。下载 `observed_media` 验收；不要当成请求类型成功，也不要重放原 RID。`progress=35` 不是 35% 渲染进度 |
 | 缺原 ACK / 原工作区改变 | 停止；不能猜 SID 或换工作区重新创作冒充恢复 |
 
 默认恢复命令：

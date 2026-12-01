@@ -52,7 +52,8 @@ HTTP 客户端使用调用者配置的授权入口；本文的 `base_url` 定义
   "bound_chat": false,
   "input_mode": "delta",
   "native_recovery": true,
-  "async_images": true
+  "async_images": true,
+  "media_output_contract": true
 }
 ```
 
@@ -123,6 +124,8 @@ X-Muse-Expected-Revision: 0
 
 新派发的图片生成和改图会在原提示词之后补充输出要求：明确静态 image、请求的数量、返回真实图片文件，有参考图时明确按参考编辑或变换；视频会明确 video 及真实视频文件。原提示词、参考文件、输入指纹和幂等身份保持原样。这是适配器发送给上游的文字约束，没有增加原生媒体 `mode`、`seconds` 等硬参数，也不保证上游一定按数量或类型完成；仍须核对实际媒体。该补充只用于新创作派发，不会重写旧 RID、旧 unknown 或 recover 的原轮次。
 
+`kind` 同时是结果过滤器。上游轮次已经结束，但一个请求类型的成品都没有、却有可取回的另一种 `image/*` 或 `video/*` 时，新的完成不再记成 unknown：网关登记这些异类文件，终态为 `failed`，错误码 `media_type_mismatch`，`output_contract` 为 `mismatched`，并在 `observed_media` 给出 file-ID、kind、mime 和鉴权 URL。这不是所请求的图片或视频成功，`result.data` 不会把 mp4 伪装成图片。因为结果已经确认，`confirmed_revision` 前进并释放 pending。没有可取回媒体、登记失败或缺少原 ACK 时仍是 `unknown` / `unconfirmed`，围栏保留。加载不会改写已经落盘的 unknown、RID、指纹、提示词、参考字节或 ACK；只有该轮新的执行结束，或操作者对原 unknown 做一次显式 recover，才可能按这个合同结算。文字输出要求不能保证上游返回静态图。
+
 ## 5. 轮次、版本与状态
 
 每次新的创作先持久 `reserved`，再持久 `running`，最后才调用 SDK。reservation 将会话 revision 加一；只有确认的 `completed` 或 `failed` 才推进 confirmed_revision 并释放 pending。服务端按上游账号串行执行；同一会话不会并发追加轮次。不同项目也可能因该账号繁忙收到 429。
@@ -131,15 +134,17 @@ X-Muse-Expected-Revision: 0
 |---|---|---|
 | reserved | 已留轮次，尚未进入可执行阶段 | 查询原 turn；不要新创作 |
 | running | 原轮次正在执行或恢复 | 继续查询原 turn/video |
-| unknown | 已执行与否或产物尚不能确认，保留围栏 | 原身份查回执；有原 ACK 时可显式 recover |
-| completed | 已保存原 ACK 与可用输出 | 下载并验收；下一件新作品使用新 RID |
-| failed | 已确认失败或重启确认未派发 | 保留记录；另一次创作需要明确新需求和新 RID |
+| unknown | 已执行与否或产物尚不能确认，保留围栏；`output_contract=unconfirmed` | 原身份查回执；有原 ACK 时可显式 recover |
+| completed | 已保存原 ACK 与请求类型的可用输出；`output_contract=matched` | 下载并验收；下一件新作品使用新 RID |
+| failed | 已确认失败、类型不符或重启确认未派发。类型不符时 `error.code=media_type_mismatch` 且 `output_contract=mismatched` | 保留记录；异类成品见 `observed_media`，不要当成请求类型的成功。另一次创作需要新 RID |
 
 会话资源 state 为 `pending_first_turn`、`ready` 或 `blocked`。下一轮发送前查询会话，要求 revision==confirmed_revision、无 pending，然后保存本轮 expected revision。出现 revision conflict 时先核对正在工作的其他调用器，不能直接加一重发。旧 turn 的 `muse.revision` 固定为该轮版本；其 confirmed_revision 不超过该轮 revision。会话当前全局版本以 GET conversation 为准。
 
 媒体响应体中的 `muse` 及允许透传的响应头包含：conversation_id / `X-Muse-Conversation-Id`、turn_id / `X-Muse-Turn-Id`、revision / `X-Muse-Revision`、confirmed_revision / `X-Muse-Confirmed-Revision`、state / `X-Muse-Turn-State`。不会返回 native SID 或原生 ACK。异常时也应保存能够校验归属的 muse 元数据。
 
-原生轮次执行失败或产物无法确认时，网关向标准错误输出写入固定字段的诊断事件，保留公开 turn/mcv、生成或恢复阶段、耗时、固定终态与原因类别；SDK 原始错误只转换为允许的类别和标记。日志不输出原生 SID、ACK、owner、提示词、资源地址或原始错误文本。日志不会改变 unknown 围栏或触发重放；出现匹配媒体缺失时仍保留原操作并按原身份查询。
+原生轮次执行失败或产物无法确认时，网关向标准错误输出写入固定字段的诊断事件，保留公开 turn/mcv、生成或恢复阶段、耗时、固定终态与原因类别；类型不符时还可以有 `observed_kind`（只允许 `image`、`video` 或 `image_and_video`）。SDK 原始错误只转换为允许的类别和标记。日志不输出原生 SID、ACK、owner、提示词、资源地址或原始错误文本。日志不会改写旧 unknown 或触发重放。没有可登记的请求类型媒体时仍保留原操作；已经登记的异类成品则是 `failed` / `media_type_mismatch`，不是 unknown。
+
+`progress` 是适配器阶段，不是 Muse 官方渲染百分比。响应里的 `progress_stage` 与数值对应：`10` `started`，`20` `accepted`（历史里已见到本轮用户消息），`35` `text_without_requested_media`（已有助手文本，尚未见到请求类型的媒体），`70` `requested_media_seen`，`80` `downloading`，`100` `stored`（请求类型的文件已保存）。终态以 `state` 和 `output_contract` 为准。`35` 且 `state=running`、`output_contract=pending` 只表示还在等请求类型的媒体；`state=failed` 且 `output_contract=mismatched` 表示轮次已结束，只是类型不符。`output_contract` 还有 `matched`（completed）和 `failed`（其他已确认失败）。`reserved`/`running` 为 `pending`。
 
 未启用 async:true 的 image 未完成重取响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
 
@@ -158,6 +163,10 @@ Idempotency-Key: <原RID>
 明确要求恢复时，只 POST 原 turn 的 `/recover`，不提交 prompt 或新图片。服务器只允许未知且有已持久原 ACK 的轮次，并核对原工作区；已完成/失败返回原结果，运行中拒绝重入，缺 ACK 则 `native_ack_unavailable`。SDK 恢复按原 SID+原 user message ACK 查询和提取该轮产物，不调用 Generate 或 `/chat/stream`；底层连接仍可能鉴权、唤醒/注册节点或处理既有执行的批准，因此不能宣传成“所有上游请求都是 GET”。
 
 标准资源端点为 `GET /v1/files/{file}`、`GET /v1/files/{file}/content`、`GET /v1/videos/{video}`、`GET /v1/videos/{video}/content`。项目调用器为资源 GET 携带原 mcv，使服务器使用持久 owner 检查；不能把 URL 交给无鉴权浏览器并假定是永久公开链接。完成的图片 turn 的 result 使用 url 格式，便于恢复下载；即使原请求选择 b64_json，也仍保存 file-ID。
+
+GET turn 增加只读的 `output_contract`、`progress_stage`，以及在类型不符时的 `observed_media`。这些字段不改变 turn/file/video ID。视频内容端点只在 `completed` 时提供；类型不符的 mp4 或图片走 `observed_media` 的 file URL，不能把未完成的 video content 当成品。显式 recover 不提交新提示词。若原 unknown 轮次已结束且只有异类可取回成品，这一次 recover 会把它结算为 `mismatched` 并登记文件，而不是再生成一次，也不改 RID、指纹、参考或 ACK。已经落盘、没有再次 recover 的 unknown 保持原样。
+
+未绑定的旧图片在只拿到异类成品时返回 HTTP 409 `media_type_mismatch` 和 `observed_media`，不把该文件放进成功的 `data`。未绑定的旧视频任务在同样情况下成为 `failed` 而不是 `unknown`，内容端点仍不可下载，文件同样列在 `observed_media`。能力里的 `media_output_contract:true` 表示服务端会返回上述字段；旧客户端可以忽略不认识的响应字段。缺少该布尔值时不要假定服务端会登记异类成品。
 
 ## 7. 持久性与兼容边界
 
@@ -197,7 +206,7 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 
 image 和 edit 的 kind 都为 image，原端点由调用方持久保存的操作记录绑定。初始 202 可能没有 result/data；它只证明接收了原轮次，不证明图片成功。确认版本不得超过该轮版本；极快完成时 running 快照的 confirmed_revision 也可能已达到 revision，不应硬编码减一关系。
 
-随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。完成后响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed` 且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
+随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。图片成功时响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed`、`output_contract:matched`，且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。`state:failed` 且 `media_type_mismatch` 是类型不符的结束，不是图片成功；用 `observed_media` 下载异类成品，不要把 `progress:35` 当成仍在渲染。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
 
 任意 HTTP 客户端都可按上述流程只查询原 turn；等待间隔与总等待时间由应用管理，超时或中断后也继续原 turn/operation 查询。附带 Python 项目调用器自动执行该流程，默认最多等待 900 秒，随后可用 `resume --request-id <原RID> --wait --timeout 900` 接续。若 turn 声称 completed 却没有真实 result.data，保存 needs_reconciliation 并停止，不能把接收 ACK 当图片，也不能再提交一份来补图。显式 recover 仍受原 ACK 和工作区约束，本次没有增加自动 recover。
 

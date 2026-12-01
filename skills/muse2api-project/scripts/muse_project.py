@@ -189,7 +189,7 @@ class Project:
         return {"manifest": str(self.path), "project_id": self.data["project_id"],
             "branch_id": self.data["branch_id"], "conversation": self.data["conversation"],
             "operations": [{key: op[key] for key in
-                ("request_id", "kind", "delivery_mode", "state", "turn_id", "video_id", "result", "outputs", "error")
+                ("request_id", "kind", "delivery_mode", "state", "turn_id", "video_id", "result", "outputs", "error", "observed_media")
                 if key in op} for op in self.data["operations"].values()]}
 
     def receipt(self, op):
@@ -449,6 +449,10 @@ class Project:
                 error = value.get("error")
                 if isinstance(error, dict) and error.get("code") in cloud.SAFE_CODES:
                     op["error"] = error["code"]
+                if op.get("error") == "media_type_mismatch":
+                    observed = cloud.safe_observed_media(value.get("observed_media"))
+                    if observed:
+                        op["observed_media"] = observed
                 self.save()
                 return self.summary()
             if op["kind"] == "video" and op.get("video_id"):

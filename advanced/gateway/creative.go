@@ -249,7 +249,7 @@ func (g *gateway) serveCreativeAPI(w http.ResponseWriter, r *http.Request, owner
 		if !method(w, r, http.MethodGet) {
 			return
 		}
-		writeJSON(w, 200, map[string]any{"object": "muse.capabilities", "protocol_version": creativeProtocol, "native_conversations": true, "media_operations": true, "operation_lookup": true, "bound_chat": false, "input_mode": "delta", "native_recovery": true, "async_images": true})
+		writeJSON(w, 200, map[string]any{"object": "muse.capabilities", "protocol_version": creativeProtocol, "native_conversations": true, "media_operations": true, "operation_lookup": true, "bound_chat": false, "input_mode": "delta", "native_recovery": true, "async_images": true, "media_output_contract": true})
 		return
 	}
 	if r.URL.Path == "/v1/muse/conversations" {
@@ -421,8 +421,9 @@ func (g *gateway) creativeVideo(op *creativeTurn) map[string]any {
 		out["download_url"] = "/v1/videos/" + op.TaskID + "/content"
 	}
 	if op.ErrorCode != "" {
-		out["error"] = map[string]string{"code": op.ErrorCode, "message": "Inspect the original creative turn; do not replay generation."}
+		out["error"] = map[string]string{"code": op.ErrorCode, "message": creativeErrorMessage(op.ErrorCode, "Inspect the original creative turn; do not replay generation.")}
 	}
+	g.annotateMediaContract(out, op)
 	return out
 }
 func (g *gateway) creativeImage(op *creativeTurn, format string) (map[string]any, error) {
@@ -459,7 +460,7 @@ func (g *gateway) creativeTurnObject(op *creativeTurn) map[string]any {
 		out["async"] = true
 	}
 	if op.ErrorCode != "" {
-		out["error"] = map[string]string{"code": op.ErrorCode, "message": "Inspect this original operation; no new creation was submitted."}
+		out["error"] = map[string]string{"code": op.ErrorCode, "message": creativeErrorMessage(op.ErrorCode, "Inspect this original operation; no new creation was submitted.")}
 	}
 	if op.TaskID != "" {
 		out["resource_id"] = op.TaskID
@@ -469,7 +470,47 @@ func (g *gateway) creativeTurnObject(op *creativeTurn) map[string]any {
 			out["result"] = result
 		}
 	}
+	g.annotateMediaContract(out, op)
 	return out
+}
+
+func (g *gateway) annotateMediaContract(out map[string]any, op *creativeTurn) {
+	out["output_contract"] = creativeOutputContract(op)
+	out["progress_stage"] = adapterProgressStage(op.Progress)
+	if op != nil && op.ErrorCode == "media_type_mismatch" {
+		if observed := g.observedMedia(op); len(observed) > 0 {
+			out["observed_media"] = observed
+		}
+	}
+}
+
+func (g *gateway) observedMedia(op *creativeTurn) []map[string]any {
+	if op == nil || g.media == nil {
+		return nil
+	}
+	observed := make([]map[string]any, 0, len(op.OutputFiles))
+	for _, id := range op.OutputFiles {
+		record := g.media.getFile(id, op.Owner)
+		if record == nil {
+			continue
+		}
+		kind := observedKindCategory([]muse.Media{{Mime: record.Mime}})
+		if kind == "" {
+			continue
+		}
+		item := map[string]any{"file_id": id, "kind": kind, "mime": record.Mime, "url": "/v1/files/" + id + "/content"}
+		if record.Width > 0 {
+			item["width"] = record.Width
+		}
+		if record.Height > 0 {
+			item["height"] = record.Height
+		}
+		if record.Seconds > 0 {
+			item["seconds"] = record.Seconds
+		}
+		observed = append(observed, item)
+	}
+	return observed
 }
 
 func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, owner string) {
@@ -628,8 +669,16 @@ func (g *gateway) writeCreativeCreation(w http.ResponseWriter, op *creativeTurn,
 		if op.State == "failed" && op.ErrorCode != "" {
 			code = op.ErrorCode
 		}
-		out := errorValue(code, "Query the original creative turn; no automatic replay is allowed.")
+		message := "Query the original creative turn; no automatic replay is allowed."
+		if op.ErrorCode == "media_type_mismatch" {
+			message = mediaTypeMismatchMessage
+		}
+		out := errorValue(code, message)
 		out["muse"] = g.creativeMeta(op)
+		out["output_contract"] = creativeOutputContract(op)
+		if observed := g.observedMedia(op); len(observed) > 0 && op.ErrorCode == "media_type_mismatch" {
+			out["observed_media"] = observed
+		}
 		writeJSON(w, status, out)
 		return
 	}
@@ -663,6 +712,7 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 		prompt := mediaIntentPrompt(input.Prompt, op.Kind, max(1, input.N), len(refs))
 		outputs, err = g.media.generator.Generate(ctx, account, muse.GenRequest{Kind: op.Kind, Prompt: prompt, Refs: refs, N: max(1, input.N), OnProgress: func(percent int) { _ = g.creativeState().progress(op.Owner, op.ID, percent) }})
 	}
+	outputs, err = absorbMediaTypeMismatch(outputs, err)
 	if err != nil {
 		g.mediaAuthError(err)
 		status, code, _ := classifyError(err)
@@ -677,30 +727,21 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 				state = "failed" // SDK checked before any new prompt was sent.
 			}
 		}
-		logCreativeFailure(op, recovering, time.Since(started), state, code, "sdk_error", err)
+		logCreativeFailure(op, recovering, time.Since(started), state, code, "sdk_error", "", err)
 		_ = g.creativeState().finish(op.Owner, op.ID, state, code, nil)
 		return
 	}
 	ids := []string{}
-	// Recovery and first dispatch have the same original output-selection
-	// contract, especially the exactly-one downloadable video requirement.
-	filtered := make([]muse.Media, 0, len(outputs))
-	for _, output := range outputs {
-		if strings.HasPrefix(output.Mime, op.Kind+"/") {
-			filtered = append(filtered, output)
-		}
-	}
+	// Recovery and first dispatch share this selection. Requested-kind files
+	// still win. A settled turn with only another image or video type is a
+	// confirmed mismatch, not an unknown delivery.
+	chosen, mismatch := selectContractMedia(op.Kind, outputs)
 	limit := max(1, op.RequestedN)
 	if op.Kind == "video" {
 		limit = 1
 	}
-	if len(filtered) > limit {
-		filtered = filtered[len(filtered)-limit:]
-	}
-	for _, output := range filtered {
-		if !strings.HasPrefix(output.Mime, op.Kind+"/") {
-			continue
-		}
+	chosen = limitMedia(chosen, limit)
+	for _, output := range chosen {
 		record, e := g.media.registerOutput(op.Owner, output)
 		if e != nil {
 			err = e
@@ -722,8 +763,13 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 		case current.MessageID == "":
 			reason = "accepted_message_missing"
 		}
-		logCreativeFailure(op, recovering, time.Since(started), "unknown", "creative_result_unconfirmed", reason, err)
+		logCreativeFailure(op, recovering, time.Since(started), "unknown", "creative_result_unconfirmed", reason, "", err)
 		_ = g.creativeState().finish(op.Owner, op.ID, "unknown", "creative_result_unconfirmed", ids)
+		return
+	}
+	if mismatch {
+		logCreativeFailure(op, recovering, time.Since(started), "failed", "media_type_mismatch", "media_type_mismatch", observedKindCategory(chosen), nil)
+		_ = g.creativeState().finish(op.Owner, op.ID, "failed", "media_type_mismatch", ids)
 		return
 	}
 	_ = g.creativeState().finish(op.Owner, op.ID, "completed", "", ids)

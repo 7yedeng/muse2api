@@ -14,20 +14,21 @@ import (
 )
 
 type videoJob struct {
-	ID          string  `json:"id"`
-	Owner       string  `json:"owner_hash"`
-	Model       string  `json:"model"`
-	State       string  `json:"state"`
-	Progress    int     `json:"progress"`
-	CreatedAt   int64   `json:"created_at"`
-	CompletedAt int64   `json:"completed_at,omitempty"`
-	ErrorCode   string  `json:"error_code,omitempty"`
-	OutputFile  string  `json:"output_file,omitempty"`
-	Fingerprint string  `json:"fingerprint"`
-	Idempotency string  `json:"idempotency_hash,omitempty"`
-	Width       int     `json:"width,omitempty"`
-	Height      int     `json:"height,omitempty"`
-	Seconds     float64 `json:"seconds,omitempty"`
+	ID           string  `json:"id"`
+	Owner        string  `json:"owner_hash"`
+	Model        string  `json:"model"`
+	State        string  `json:"state"`
+	Progress     int     `json:"progress"`
+	CreatedAt    int64   `json:"created_at"`
+	CompletedAt  int64   `json:"completed_at,omitempty"`
+	ErrorCode    string  `json:"error_code,omitempty"`
+	OutputFile   string  `json:"output_file,omitempty"`
+	Fingerprint  string  `json:"fingerprint"`
+	Idempotency  string  `json:"idempotency_hash,omitempty"`
+	Width        int     `json:"width,omitempty"`
+	Height       int     `json:"height,omitempty"`
+	Seconds      float64 `json:"seconds,omitempty"`
+	ObservedMime string  `json:"observed_mime,omitempty"`
 }
 
 func (ms *mediaService) persistJob(job *videoJob) error {
@@ -102,7 +103,19 @@ func videoObject(job videoJob) map[string]any {
 		if job.ErrorCode == "upstream_auth_required" {
 			message = upstreamMediaAuthMessage
 		}
+		if job.ErrorCode == "media_type_mismatch" {
+			message = mediaTypeMismatchMessage
+		}
 		value["error"] = map[string]string{"code": job.ErrorCode, "message": message}
+	}
+	if job.ErrorCode == "media_type_mismatch" && job.OutputFile != "" {
+		value["output_contract"] = "mismatched"
+		item := map[string]any{"file_id": job.OutputFile, "url": "/v1/files/" + job.OutputFile + "/content"}
+		if kind := observedKindCategory([]muse.Media{{Mime: job.ObservedMime}}); kind != "" {
+			item["kind"] = kind
+			item["mime"] = job.ObservedMime
+		}
+		value["observed_media"] = []map[string]any{item}
 	}
 	if job.State == "completed" {
 		value["download_url"] = "/v1/videos/" + job.ID + "/content"
@@ -238,6 +251,7 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 			_ = ms.persistJob(job)
 		}
 	}})
+	outputs, err = absorbMediaTypeMismatch(outputs, err)
 	if err != nil {
 		logGatewayFailure("video_generate", time.Since(requestStarted), err)
 		ms.gateway.mediaAuthError(err)
@@ -256,11 +270,12 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 		ms.mu.Unlock()
 		return
 	}
+	chosen, mismatch := selectContractMedia("video", outputs)
+	if mismatch {
+		chosen = limitMedia(chosen, 1)
+	}
 	var record *storedMediaFile
-	for _, output := range outputs {
-		if !strings.HasPrefix(output.Mime, "video/") {
-			continue
-		}
+	for _, output := range chosen {
 		record, err = ms.registerOutput(owner, output)
 		if err == nil {
 			break
@@ -273,6 +288,15 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 	if record == nil {
 		job.State = "unknown"
 		job.ErrorCode = "media_output_unavailable"
+		_ = ms.persistJob(job)
+		return
+	}
+	if mismatch {
+		job.State = "failed"
+		job.ErrorCode = "media_type_mismatch"
+		job.OutputFile = record.ID
+		job.ObservedMime = record.Mime
+		job.Width, job.Height, job.Seconds = record.Width, record.Height, record.Seconds
 		_ = ms.persistJob(job)
 		return
 	}

@@ -2,13 +2,13 @@
   "module": "github.com/CoolkHz/muse-protocol-go",
   "version": "v0.0.0-20261030101003-573014e7fca5",
   "commit": "573014e7fca56a223b58392ff19cca087e0816d0",
-  "patch_sha256": "542a7534d20fd401a3435cf9a98c9dfb18ff9d1beb26c0fb210f816c15555e78",
+  "patch_sha256": "3b8a54fd8295d0ee7930236c2dbd4ac92baa4cf11f902d89740bc6b0b2074511",
   "test_credentials_sanitized": 6,
   "files": [
     {
       "path": "internal/fakemuse/gateway.go",
       "before_sha256": "22e105492fa09e806ebbdf47e1168ef03b11bd38e26dfb4a2825230527550dd3",
-      "after_sha256": "ebcd2eab8a72bcdf285d042be2608d2b4ef206a0585bb17c35026cec9f5698f6"
+      "after_sha256": "26be6ebaec6e6274851916fd0d4dcb2fce5af87bb4a33b64111bee4829ce4ce2"
     },
     {
       "path": "login/diagnostics_test.go",
@@ -93,7 +93,7 @@
     {
       "path": "muse/proto.go",
       "before_sha256": "e28132bcc129b3d53252f826037b2e2ff084eced5180979f2efe6860e1e7ae78",
-      "after_sha256": "a988b195727b512fe524f391f80921d176e154906ea02e298e41a4d6242b579b"
+      "after_sha256": "b4abd3f15f04e78771794327aba4393b750303aeffb82dd9a1a593b090c63a48"
     },
     {
       "path": "muse/proto_completion_test.go",
@@ -118,7 +118,7 @@
     {
       "path": "muse/turn_options.go",
       "before_sha256": null,
-      "after_sha256": "301334d7be3d059936df543820a52461759b70111ef0a58f1db1d24e1537a4ec"
+      "after_sha256": "d35d8d3790510b88aac498e64f80ee3dc9f6a166e0f798354b264ac9fa665f5c"
     },
     {
       "path": "muse/turn_options_test.go",
@@ -129,6 +129,21 @@
       "path": "muse/unknown_recovery_test.go",
       "before_sha256": null,
       "after_sha256": "3f5a5076b6de6615404793139695a50eb5303d76038f2413343b474f49894821"
+    },
+    {
+      "path": "muse/media_contract_test.go",
+      "before_sha256": null,
+      "after_sha256": "d03979e5dedc8026696732019674eb9de2caf3de17e2a68335bba9ce4a1053ee"
+    },
+    {
+      "path": "muse/errors.go",
+      "before_sha256": "d051f58e37297996b9b61ffd959de2f003dabf231625ed088fbd58bf4b572824",
+      "after_sha256": "70d1126598a16958feca3e554a20191cbb254bb280433cd5f5e98c4f2c2b415a"
+    },
+    {
+      "path": "internal/fakemuse/fakemuse.go",
+      "before_sha256": "706dbfc1460ec269a3ec14bff1b49ac38d2fe1434d19a1fce08b8bbd5ef9772f",
+      "after_sha256": "f8321db39d95cb54101228d1756dc39b538a53f1c257a659a47f63efa3729fd9"
     }
   ],
   "source_files": {
@@ -193,8 +208,8 @@
     "hatch/public_test.go": "99b6c6e2d8b8efd97d031ea4c297f210bb53b6db4fb858926f8a9f86f57558ea",
     "hatch/vector_test.go": "fee4e1b91bc74798d69e8f0229acb66663311746f604379953b9d4a55709ddb1",
     "hatch/wire.go": "3f1d6b34419b07026a697db65fcc12855c84e4c48dafa57c733b81aa22a41cb9",
-    "internal/fakemuse/fakemuse.go": "706dbfc1460ec269a3ec14bff1b49ac38d2fe1434d19a1fce08b8bbd5ef9772f",
-    "internal/fakemuse/gateway.go": "ebcd2eab8a72bcdf285d042be2608d2b4ef206a0585bb17c35026cec9f5698f6",
+    "internal/fakemuse/fakemuse.go": "f8321db39d95cb54101228d1756dc39b538a53f1c257a659a47f63efa3729fd9",
+    "internal/fakemuse/gateway.go": "26be6ebaec6e6274851916fd0d4dcb2fce5af87bb4a33b64111bee4829ce4ce2",
     "internal/netproxy/bridge.go": "62a8e9955558deb333abd6252e7d7522f3f385a908c7cb17d9980be724ef652a",
     "internal/netproxy/dial.go": "e0b8512e506b9d462c42fc8d7b1d5e346f696a79b82e85784385f98b9bddeee3",
     "internal/netproxy/proxy.go": "45bd637b084c2256257f943c002f24cee9b4e00c9ff3ed2292d809e9584bfd79",
@@ -219,24 +234,25 @@
     "muse/bootstrap_unknown_test.go": "329c2b6e33400dc425e5a936f2c30bd81002f09744ef90db0b6d191d248dded4",
     "muse/client_test.go": "981e10fb724216175ff3e2848955836ebd6ba59ae1d3a969c65ffaab9918b844",
     "muse/cold_recovery_v3_test.go": "930a1a7c3b3ae93de1fbc3f60fcb3d6998925e06f21b4c44dcace85dbe18f59f",
-    "muse/errors.go": "d051f58e37297996b9b61ffd959de2f003dabf231625ed088fbd58bf4b572824",
+    "muse/errors.go": "70d1126598a16958feca3e554a20191cbb254bb280433cd5f5e98c4f2c2b415a",
     "muse/helpers.go": "e9b3c1411a64b864ccc50e15f3f8abc5940d64f3304c162b33f397c599de9989",
     "muse/media_url.go": "63bdf671443df0562de4b7c5d49f8b629acf09dea28cba84b64aeffd63f73c47",
     "muse/media_url_test.go": "0bce71dafac37b452e1ec19effcdde45e7f1c0776ba5e546d4b1ab18cf12ae6e",
     "muse/mediainfo.go": "efd8f3fa9b2cdd346c48544162fae2290362caadf347064ef7257329baba4fc0",
     "muse/mediainfo_test.go": "3f3c1eca77fcbba11221ae1c1ed4f8112ba6176c768069290f6b928ccb3d1405",
     "muse/poll_test.go": "f359f90f6959434941e77e0c149d8a01aaa924382775e174a4467a24e7945fcc",
-    "muse/proto.go": "a988b195727b512fe524f391f80921d176e154906ea02e298e41a4d6242b579b",
+    "muse/proto.go": "b4abd3f15f04e78771794327aba4393b750303aeffb82dd9a1a593b090c63a48",
     "muse/proto_completion_test.go": "a56a2deb4218cbf9a188ab8db4a0f56066a594184ca23aba344bbcf5a439b4af",
     "muse/proto_e2e_test.go": "6409e76d2c2b9bff43c20294e1e1cefae4f639f70556cd2abb13d427e8ff1b65",
     "muse/session.go": "b4cada90e67f3288858676293fab1b4cf4721d04181b8cec2ae913ed703fcd83",
     "muse/session_test.go": "ce3924b80c2f3440de8c111dad0d2121c996c806b08a96f612ab45c0dd61649e",
     "muse/stability_test.go": "ca244a85e20fbd23c5a770f96a3e402510154f14630685e11a3577dd9376029b",
     "muse/text_completion_v2_test.go": "5ef8aad0430b99242c1e544ad8be6e048e33ffc84f4203c4cebe3bbe2e9addee",
-    "muse/turn_options.go": "301334d7be3d059936df543820a52461759b70111ef0a58f1db1d24e1537a4ec",
+    "muse/turn_options.go": "d35d8d3790510b88aac498e64f80ee3dc9f6a166e0f798354b264ac9fa665f5c",
     "muse/turn_options_test.go": "da276265836461d2c191918ddd193d24b3284adcc55283099ca50570bc4824a7",
     "muse/types.go": "0a2a534c2cab321518000b097a5b0376446e1d6d717270064957dba9ac81ce6c",
     "muse/unknown_recovery_test.go": "3f5a5076b6de6615404793139695a50eb5303d76038f2413343b474f49894821",
-    "muse/upstream_errors.go": "4a602b84e0a323ae4bf7bf2252f2730f83fb4073ff735940bb08235569a08ea1"
+    "muse/upstream_errors.go": "4a602b84e0a323ae4bf7bf2252f2730f83fb4073ff735940bb08235569a08ea1",
+    "muse/media_contract_test.go": "d03979e5dedc8026696732019674eb9de2caf3de17e2a68335bba9ce4a1053ee"
   }
 }

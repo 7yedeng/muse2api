@@ -109,4 +109,4 @@ python scripts/run.py
 
 贡献者通过 Fork、工作分支和 Pull Request 提交修改，由维护者审核后合并。规则、离线检查和敏感文件要求见 [CONTRIBUTING.md](CONTRIBUTING.md)，默认代码所有者见 [CODEOWNERS](.github/CODEOWNERS)。普通贡献者的合并需要有效审批与通过的检查；GitHub 仓库保护设置负责实际执行。所有者保留管理员维护权限，不将其作为 AI 或协作者擅自绕过审核的授权。
 
-高级模式的[图片异步增量](docs/advanced-protocol.md#9-图片异步接收与原任务查询)需实际能力 async_images:true：新项目图片/改图先202接收，再GET原turn至真实data，配套客户端默认等待900秒。旧同步图片和旧unknown保留原模式，不补async或自动重发；多个Key/项目/客户端共享网关并发1。源码与客户端离线验证不代表你的服务器已部署或账号真实生成成功。
+高级模式的[图片异步增量](docs/advanced-protocol.md#9-图片异步接收与原任务查询)需实际能力 async_images:true：新项目图片/改图先202接收，再GET原turn至真实data，配套客户端默认等待900秒。图片成功仍要 `result.data`。`failed` / `media_type_mismatch` 表示上游交了另一种媒体，按 `observed_media` 验收，不是图片成功，也不重放原 RID；`progress=35` 不是渲染百分比。旧同步图片和旧unknown保留原模式，不补async或自动重发；多个Key/项目/客户端共享网关并发1。源码与客户端离线验证不代表你的服务器已部署或账号真实生成成功。
