@@ -38,7 +38,7 @@ func TestSafeCreativeFailureRetainsCauseAndOpaqueIdentity(t *testing.T) {
 			err := &muse.NoRetry{Err: &muse.Error{Kind: test.kind,
 				Msg: "读取对话记录失败 sentinel-prompt sentinel-token sentinel-sid https://private.example/", Err: context.DeadlineExceeded}}
 			var out bytes.Buffer
-			writeSafeCreativeFailure(&out, op, true, 25*time.Millisecond, "unknown", "upstream_state_unknown", "sdk_error", err)
+			writeSafeCreativeFailure(&out, op, true, 25*time.Millisecond, "unknown", "upstream_state_unknown", "sdk_error", "", err)
 			entry := readSafeLog(t, out.Bytes())
 			assertNoCreativeLogSecrets(t, out.Bytes())
 			if entry["event"] != "muse_gateway_creative_failed" || entry["turn_id"] != op.ID || entry["conversation_id"] != op.Conversation || entry["kind"] != "image" || entry["phase"] != "recover" {
@@ -58,10 +58,10 @@ func TestSafeCreativeFailureRetainsCauseAndOpaqueIdentity(t *testing.T) {
 func TestSafeCreativeFailureRejectsUnboundedMetadata(t *testing.T) {
 	op := &creativeTurn{ID: "sentinel-token", Conversation: "sentinel-sid", Kind: "sentinel-prompt", Owner: "sentinel-owner"}
 	var out bytes.Buffer
-	writeSafeCreativeFailure(&out, op, false, time.Second, "sentinel-token", "sentinel-token", "sentinel-prompt", errors.New("sentinel-token https://private.example/"))
+	writeSafeCreativeFailure(&out, op, false, time.Second, "sentinel-token", "sentinel-token", "sentinel-prompt", "secret-clip.mp4", errors.New("sentinel-token https://private.example/"))
 	entry := readSafeLog(t, out.Bytes())
 	assertNoCreativeLogSecrets(t, out.Bytes())
-	if entry["phase"] != "generate" || entry["kind"] != "unclassified" || entry["reason"] != "unclassified" || entry["terminal_state"] != "unclassified" || entry["terminal_code"] != "unclassified" {
+	if entry["phase"] != "generate" || entry["kind"] != "unclassified" || entry["reason"] != "unclassified" || entry["terminal_state"] != "unclassified" || entry["terminal_code"] != "unclassified" || entry["observed_kind"] != nil || bytes.Contains(out.Bytes(), []byte("secret-clip")) {
 		t.Fatal("out-of-contract metadata was not classified safely")
 	}
 	for _, key := range []string{"turn_id", "conversation_id", "owner", "native_sid", "native_message_id", "prompt", "url", "err", "error"} {
@@ -174,7 +174,7 @@ func TestRunCreativeLogsUnconfirmedOutputReasons(t *testing.T) {
 		output       string
 	}{
 		{"no-media", "media_output_missing", true, ""},
-		{"wrong-kind", "matching_media_missing", true, "wrong-kind"},
+		{"wrong-kind", "output_registration_failed", true, "wrong-kind"},
 		{"registration", "output_registration_failed", true, "missing-file"},
 		{"missing-ack", "accepted_message_missing", false, "image"},
 	} {
@@ -211,7 +211,7 @@ func TestRunCreativeLogsUnconfirmedOutputReasons(t *testing.T) {
 			if stored.State != "unknown" || stored.ErrorCode != "creative_result_unconfirmed" {
 				t.Fatal("logging changed an unconfirmed output into a different terminal result")
 			}
-			if test.output != "missing-file" {
+			if test.reason != "output_registration_failed" {
 				if _, exists := entry["cause_code"]; exists {
 					t.Fatal("a non-error branch invented an SDK cause")
 				}

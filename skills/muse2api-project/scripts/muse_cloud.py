@@ -69,7 +69,7 @@ SAFE_CODES = frozenset({"invalid_api_key", "unauthorized", "forbidden", "insuffi
     "upstream_account_changed", "upstream_workspace_changed", "upstream_identity_unverified", "bound_operation_requires_context", "legacy_operation_conflict",
     "idempotency_conflict", "project_identity_exists", "conversation_not_found", "conversation_operation_pending",
     "conversation_revision_conflict", "creative_store_capacity", "creative_operation_state_changed",
-    "invalid_output_limit", "turn_identity_required", "invalid_idempotency_key", "media_file_missing", "video_not_ready",
+    "invalid_output_limit", "turn_identity_required", "invalid_idempotency_key", "media_file_missing", "video_not_ready", "media_type_mismatch",
     "creative_endpoint_unsupported", "creative_task_unsupported", "trusted_owner_required"})
 
 
@@ -521,6 +521,26 @@ def safe_muse_meta(value):
     clean = {key: value[key] for key in ("conversation_id", "turn_id", "revision", "confirmed_revision", "state")}
     if value.get("async") is True:
         clean["async"] = True
+    return clean
+
+
+def safe_observed_media(value):
+    if not isinstance(value, list) or len(value) > 4:
+        return []
+    clean = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        file_id, url, kind, mime = item.get("file_id"), item.get("url"), item.get("kind"), item.get("mime")
+        if not isinstance(file_id, str) or not re.fullmatch(r"file-[0-9a-f]{48}", file_id):
+            continue
+        if url != "/v1/files/" + file_id + "/content" or kind not in ("image", "video"):
+            continue
+        if kind == "image" and mime not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+            continue
+        if kind == "video" and mime != "video/mp4":
+            continue
+        clean.append({"file_id": file_id, "kind": kind, "mime": mime, "url": url})
     return clean
 
 

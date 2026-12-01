@@ -10,7 +10,7 @@ import (
 // Native turns finish after their admission request has returned. Associate the
 // fixed failure metadata with only server-issued public IDs, never the upstream
 // session, ACK, owner, prompt, resource location or raw SDK error.
-func writeSafeCreativeFailure(w io.Writer, op *creativeTurn, recovering bool, elapsed time.Duration, state, code, reason string, err error) {
+func writeSafeCreativeFailure(w io.Writer, op *creativeTurn, recovering bool, elapsed time.Duration, state, code, reason, observedKind string, err error) {
 	phase := "generate"
 	if recovering {
 		phase = "recover"
@@ -33,15 +33,20 @@ func writeSafeCreativeFailure(w io.Writer, op *creativeTurn, recovering bool, el
 	switch code {
 	case "upstream_state_unknown", "upstream_workspace_changed", "creative_result_unconfirmed",
 		"upstream_auth_required", "upstream_quota_exhausted", "upstream_rate_limited",
-		"upstream_invalid_request", "upstream_refusal", "upstream_error":
+		"upstream_invalid_request", "upstream_refusal", "upstream_error", "media_type_mismatch":
 	default:
 		code = "unclassified"
 	}
 	switch reason {
 	case "sdk_error", "output_registration_failed", "media_output_missing", "matching_media_missing",
-		"turn_state_missing", "accepted_message_missing":
+		"turn_state_missing", "accepted_message_missing", "media_type_mismatch":
 	default:
 		reason = "unclassified"
+	}
+	switch observedKind {
+	case "image", "video", "image_and_video":
+	default:
+		observedKind = ""
 	}
 	fields := safeErrorFields(safeLogFields{Reason: reason}, err)
 	fields.OutcomeUnknown = fields.OutcomeUnknown || state == "unknown"
@@ -61,12 +66,13 @@ func writeSafeCreativeFailure(w io.Writer, op *creativeTurn, recovering bool, el
 		TerminalCode   string `json:"terminal_code"`
 		CauseStatus    int    `json:"cause_status,omitempty"`
 		CauseCode      string `json:"cause_code,omitempty"`
+		ObservedKind   string `json:"observed_kind,omitempty"`
 		safeLogFields
 	}{time.Now().UTC().Format(time.RFC3339Nano), "muse_gateway_creative_failed", phase,
-		turnID, conversationID, kind, elapsed.Milliseconds(), state, code, causeStatus, causeCode, fields}
+		turnID, conversationID, kind, elapsed.Milliseconds(), state, code, causeStatus, causeCode, observedKind, fields}
 	_ = json.NewEncoder(w).Encode(entry)
 }
 
-func logCreativeFailure(op *creativeTurn, recovering bool, elapsed time.Duration, state, code, reason string, err error) {
-	writeSafeCreativeFailure(os.Stderr, op, recovering, elapsed, state, code, reason, err)
+func logCreativeFailure(op *creativeTurn, recovering bool, elapsed time.Duration, state, code, reason, observedKind string, err error) {
+	writeSafeCreativeFailure(os.Stderr, op, recovering, elapsed, state, code, reason, observedKind, err)
 }

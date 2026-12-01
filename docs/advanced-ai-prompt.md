@@ -12,7 +12,7 @@
 4. 只有我明确给出联网验证、查询或创作任务后才发送相应请求。真实调用先 GET /v1/muse/capabilities：必须为 muse-creative-v1 且所需能力为 true；缺能力就停止，不重传聊天历史冒充原生会话。GET /v1/models 可用于已授权的鉴权检查，成功不等于媒体生成成功；401/403先核对权限，不为生成报错反复换Key。只有明确的新需求需要新项目时才 create，它是0模型调用，但仍是真实控制请求。
 
 项目规则：
-- 对全新的 image/edit，只有能力明确 async_images:true 才在 JSON/multipart 增加 async:true。202 muse.turn 只是接收；保存原 turn 后只 GET，必须真实 result.data 才下载并宣告完成。配套脚本默认等待900秒；其他客户端自行管理等待，中断后也只接续原 turn/operation。缺 data 的 completed 停止核对；没有此能力保留 sync，不声称已启用异步。
+- 对全新的 image/edit，只有能力明确 async_images:true 才在 JSON/multipart 增加 async:true。202 muse.turn 只是接收；保存原 turn 后只 GET，必须真实 result.data 且 output_contract 为 matched 才下载并宣告图片完成。state=failed 且 media_type_mismatch 表示上游交了另一种媒体，按 observed_media 验收，不要当成图片成功，也不要重放原 RID。progress=35 只表示见过文本、还没见到请求类型的媒体。配套脚本默认等待900秒；其他客户端自行管理等待，中断后也只接续原 turn/operation。缺 data 的 completed 停止核对；没有此能力保留 sync，不声称已启用异步。文字提示不能保证上游一定返回静态图。
 - 升级只影响新任务。旧 RID/unknown 沿用原 delivery_mode、原 body hash 和 canonical receipt；不得补 async、重算旧指纹或再次 POST。gateway_busy 是网关共享并发1，多个 Key/项目/客户端及 chat/媒体共用；429、524、5xx 或外层超时均不触发自动创作重试，先查原任务和在途状态。
 - 一项连续创作需求对应一条服务器mcv会话，由应用持久保存关联；配套工具用一份 manifest 实现。同Key可有多个项目；独立新需求使用新的项目身份，换AI聊天不自动新建Muse。接续时继续使用原关联。不同客户应使用自己的独立Key，共享Key不构成客户隔离。
 - API Key只负责鉴权；mcv才是项目会话，RID是某一件作品的请求身份。不要自行指定原生Muse SID、owner、上游账号或裸ACK。

@@ -52,7 +52,8 @@ HTTP 客户端使用调用者配置的授权入口；本文的 `base_url` 定义
   "bound_chat": false,
   "input_mode": "delta",
   "native_recovery": true,
-  "async_images": true
+  "async_images": true,
+  "media_output_contract": true
 }
 ```
 
@@ -120,6 +121,8 @@ X-Muse-Expected-Revision: 0
 图片参考最多 4 张，支持 PNG/JPEG/WebP/GIF；单张最多 10 MiB，总参考数据最多 24 MiB，整个媒体请求最多 36 MiB。生成后的大图下载与再次作为参考的大小限制不同：生成文件可下载，不代表超过 10 MiB 的文件可原样重新作为参考。n 是期望/返回数量上限，不保证上游严格产出该数量；视频最多选取一个可下载成品。
 
 未知字段会被拒绝。本版本没有原生 `seconds`、`size`、`seed`、工具调用或独立 TTS 接口；时长、画面比例、音轨要求可写入 prompt，但不构成硬参数保证。相同 SID 可保留上下文，不保证人物外观、音色、配乐或采样一致，也不声明无限上下文。
+
+新派发可以在原提示词后附加文字输出要求，这不能强制上游返回静态图，也不改写旧 RID、旧 unknown、指纹或参考。`kind` 是结果过滤器：上游已结束但只有另一种可取回的 image/video 时，新完成记为 `failed` / `media_type_mismatch`，`output_contract=mismatched`，异类文件在 `observed_media`，不进入成功的 `result.data`，并释放 pending。没有可取回媒体、登记失败或缺 ACK 时仍是 `unknown`。加载不改写已落盘的 unknown。
 
 ## 5. 轮次、版本与状态
 
@@ -193,7 +196,7 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 
 image 和 edit 的 kind 都为 image，原端点由调用方持久保存的操作记录绑定。初始 202 可能没有 result/data；它只证明接收了原轮次，不证明图片成功。确认版本不得超过该轮版本；极快完成时 running 快照的 confirmed_revision 也可能已达到 revision，不应硬编码减一关系。
 
-随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。完成后响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed` 且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
+随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。图片成功时响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed`、`output_contract:matched`，且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。`media_type_mismatch` 不是图片成功。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
 
 任意 HTTP 客户端都可按上述流程只查询原 turn；等待间隔与总等待时间由应用管理，超时或中断后也继续原 turn/operation 查询。附带 Python 项目调用器自动执行该流程，默认最多等待 900 秒，随后可用 `resume --request-id <原RID> --wait --timeout 900` 接续。若 turn 声称 completed 却没有真实 result.data，保存 needs_reconciliation 并停止，不能把接收 ACK 当图片，也不能再提交一份来补图。显式 recover 仍受原 ACK 和工作区约束，本次没有增加自动 recover。
 

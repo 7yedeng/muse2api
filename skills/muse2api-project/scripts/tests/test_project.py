@@ -377,6 +377,42 @@ class Tests(unittest.TestCase):
         self.assertEqual("completed", result["operations"][0]["state"])
         self.assertEqual(1, len(self.media_posts()))
 
+    def test_media_type_mismatch_keeps_alternate_file_without_success(self):
+        self.create()
+        file_id = "file-" + "ab" * 24
+        turn_id = "mtu-" + "1" * 48
+        with self.project.locked():
+            self.project.open()
+            conversation = self.project.data["conversation"]["id"]
+            self.project.data["operations"]["work-001"] = {
+                "request_id": "work-001", "kind": "image", "path": "/v1/images/generations",
+                "binding": {"conversation_id": conversation, "expected_revision": 0},
+                "input_sha256": "ab" * 32, "created_at": "2026-12-01T00:00:00Z",
+                "delivery_mode": "async", "state": "in_progress", "turn_id": turn_id, "outputs": [],
+                "input": {"assets": []},
+            }
+            self.project.save()
+            self.api.turns[turn_id] = {
+                "id": turn_id, "object": "muse.turn", "kind": "image", "async": True, "state": "failed",
+                "error": {"code": "media_type_mismatch", "message": "secret prompt /tmp/secret.mp4"},
+                "observed_media": [
+                    {"file_id": file_id, "kind": "video", "mime": "video/mp4",
+                        "url": "/v1/files/" + file_id + "/content", "filename": "/tmp/secret.mp4"},
+                    {"file_id": "not-a-file", "kind": "video", "mime": "video/mp4", "url": "/tmp/secret.mp4"},
+                ],
+                "muse": {"conversation_id": conversation, "turn_id": turn_id, "revision": 1,
+                    "confirmed_revision": 1, "state": "failed", "async": True},
+            }
+            result = self.project.resume("work-001")
+        operation = result["operations"][0]
+        self.assertEqual("failed", operation["state"])
+        self.assertEqual("media_type_mismatch", operation["error"])
+        self.assertEqual([{"file_id": file_id, "kind": "video", "mime": "video/mp4", "url": "/v1/files/" + file_id + "/content"}], operation["observed_media"])
+        self.assertNotIn("secret", json.dumps(operation))
+        self.assertNotIn("result", operation)
+        self.assertEqual([], operation["outputs"])
+        self.assertEqual(0, len(self.media_posts()))
+
     def test_failed_turn_with_error_is_a_queryable_task(self):
         self.create()
         self.submit("video", self.args())

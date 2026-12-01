@@ -5003,3 +5003,300 @@
 +		t.Fatal("cold cache recovery replayed a prompt or missed wake")
 +	}
 +}
+
+--- a/internal/fakemuse/fakemuse.go
++++ b/internal/fakemuse/fakemuse.go
+@@ -12,6 +12,11 @@
+ 	"strings"
+ )
+ 
++// MP4 is a tiny ISO BMFF header the fake gateway can return as a video artifact.
++func MP4() []byte {
++	return []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'm', 'p', '4', '2', 'i', 's', 'o', 'm', 0, 0, 0, 8, 'm', 'd', 'a', 't'}
++}
++
+ // PNG is the 8x6 image the fake site returns as a generation result.
+ func PNG() []byte {
+ 	img := image.NewRGBA(image.Rect(0, 0, 8, 6))
+--- a/internal/fakemuse/gateway.go
++++ b/internal/fakemuse/gateway.go
+@@ -234,14 +234,24 @@
+ 		g.mu.Unlock()
+ 		s.reply(id, 200, b, true)
+ 	case req.Verb == "GET" && strings.HasPrefix(u.Path, "/media/raw/"):
+-		if u.Path != "/media/raw/workspace/out/cat.png" {
++		var body []byte
++		var contentType string
++		switch u.Path {
++		case "/media/raw/workspace/out/cat.png":
++			body, contentType = PNG(), "image/png"
++		case "/media/raw/workspace/out/clip.mp4":
++			body, contentType = MP4(), "video/mp4"
++		default:
+ 			s.reply(id, 404, nil, true)
+ 			return
+ 		}
+-		png := PNG()
+ 		// Large bodies arrive as a head plus body chunks.
+-		s.reply(id, 200, png[:10], false, hatch.Header{Key: "content-type", Value: "image/png"})
+-		s.send(&hatch.Frame{StreamID: id, IsChunk: true, Chunk: png[10:], ChunkEnd: true})
++		if len(body) <= 10 {
++			s.reply(id, 200, body, true, hatch.Header{Key: "content-type", Value: contentType})
++			return
++		}
++		s.reply(id, 200, body[:10], false, hatch.Header{Key: "content-type", Value: contentType})
++		s.send(&hatch.Frame{StreamID: id, IsChunk: true, Chunk: body[10:], ChunkEnd: true})
+ 	case svc == hatch.ServiceSentinel && req.Verb == "GET" && u.Path == "/approvals":
+ 		g.mu.Lock()
+ 		list := []map[string]any{}
+--- a/muse/errors.go
++++ b/muse/errors.go
+@@ -67,3 +67,20 @@
+ 	}
+ 	return 0
+ }
++
++// MediaTypeMismatch means a media turn has settled and its retrievable
++// artifacts are not the requested kind. Observed files were downloaded.
++// Success is not implied, and the same generation must not be replayed.
++// Error text never includes prompts, filenames, or session identifiers.
++type MediaTypeMismatch struct {
++	Requested string
++	Observed  []Media
++}
++
++func (e *MediaTypeMismatch) Error() string {
++	return "upstream media type did not match the requested kind"
++}
++
++func (e *MediaTypeMismatch) Unwrap() error {
++	return &NoRetry{Err: errf(KindTransient, "upstream media type did not match the requested kind")}
++}
+--- a/muse/proto.go
++++ b/muse/proto.go
+@@ -481,9 +481,10 @@
+ }
+ 
+ type turnResult struct {
+-	text   string
+-	media  []mediaRef
+-	events []map[string]any
++	text     string
++	media    []mediaRef
++	events   []map[string]any
++	mismatch bool // requested kind absent; media holds other settled image/video artifacts
+ }
+ 
+ func imageItem(r RefImage, i int) map[string]any {
+@@ -793,6 +794,9 @@
+ 			if len(res.media) > 0 {
+ 				progress(70)
+ 			} else if cur != "" {
++				// 35 means assistant text is present and no requested-kind
++				// artifact has been observed yet. It is an adapter stage, not
++				// a Muse render percentage.
+ 				progress(35)
+ 			}
+ 			if cur != "" {
+@@ -823,6 +827,13 @@
+ 		} else {
+ 			textSettled := cur != "" && (done || (!inProgress && time.Since(textStableAt) > textSettle))
+ 			if len(res.media) == 0 && mediaTextOnlySettled(cur, done, inProgress, historyInProgress, turnCompleted, time.Since(quietSince)) {
++				// The requested kind is absent only after the existing
++				// whole-turn settlement. Other image/video artifacts are
++				// returned as a mismatch, not as a successful generation.
++				if other := otherKindMedia(res.events, want); len(other) > 0 {
++					res.media = other
++					res.mismatch = true
++				}
+ 				return res, nil
+ 			}
+ 			key := ""
+@@ -1160,6 +1171,16 @@
+ 	return out
+ }
+ 
++func otherKindMedia(events []map[string]any, want string) []mediaRef {
++	var out []mediaRef
++	for _, item := range extractMedia(events) {
++		if item.Kind != want && (item.Kind == "image" || item.Kind == "video") {
++			out = append(out, item)
++		}
++	}
++	return out
++}
++
+ func normPath(p string) string {
+ 	p = strings.TrimPrefix(strings.TrimSpace(p), "sandbox://")
+ 	p = strings.ReplaceAll(p, "\\", "/")
+@@ -1535,15 +1556,28 @@
+ 		}
+ 		return nil, &NoRetry{Err: errf(KindTransient, "未取得请求的%s，执行结果尚不能确定", kindName(r.Kind))}
+ 	}
+-	progress(80)
++	return e.deliverSettledMedia(ctx, a.conn, acc, r.Kind, r.N, turn, progress)
++}
++
++// deliverSettledMedia downloads artifacts from a settled media turn.
++// Progress 100 is reserved for storing the requested kind. A settled turn
++// whose artifacts are a different kind returns MediaTypeMismatch.
++func (e *ProtoEngine) deliverSettledMedia(ctx context.Context, conn *hatch.Conn, acc *Account, requested string, limit int, turn *turnResult, progress func(int)) ([]Media, error) {
++	if progress == nil {
++		progress = func(int) {}
++	}
+ 	list := turn.media
+-	if len(list) > r.N {
+-		list = list[len(list)-r.N:]
++	if limit > 0 && len(list) > limit {
++		list = list[len(list)-limit:]
+ 	}
+-	out, lastErr := e.fetchAll(ctx, a.conn, acc, list)
++	progress(80)
++	out, lastErr := e.fetchAll(ctx, conn, acc, list)
+ 	if len(out) == 0 {
+ 		return nil, &NoRetry{Err: wrap(KindTransient, "已生成但未能取回文件", lastErr)}
+ 	}
++	if turn.mismatch {
++		return nil, &MediaTypeMismatch{Requested: requested, Observed: out}
++	}
+ 	progress(100)
+ 	return out, nil
+ }
+--- a/muse/turn_options.go
++++ b/muse/turn_options.go
+@@ -151,9 +151,5 @@
+ 		}
+ 		return nil, &NoRetry{Err: errf(KindTransient, "original media turn has no confirmed retrievable output")}
+ 	}
+-	media, lastErr := e.fetchAll(ctx, a.conn, acc, turn.media)
+-	if len(media) == 0 {
+-		return nil, &NoRetry{Err: wrap(KindTransient, "could not retrieve original media output", lastErr)}
+-	}
+-	return media, nil
++	return e.deliverSettledMedia(ctx, a.conn, acc, kind, 0, turn, nil)
+ }
+--- /dev/null
++++ b/muse/media_contract_test.go
+@@ -0,0 +1,122 @@
++package muse
++
++import (
++	"context"
++	"errors"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/CoolkHz/muse-protocol-go/hatch"
++	"github.com/CoolkHz/muse-protocol-go/internal/fakemuse"
++)
++
++func TestMediaTypeMismatchIsNotRetryableAndHidesArtifactIdentity(t *testing.T) {
++	err := &MediaTypeMismatch{Requested: "image", Observed: []Media{{Filename: "secret-clip.mp4", Mime: "video/mp4", Kind: "video"}}}
++	var mismatch *MediaTypeMismatch
++	var unknown *NoRetry
++	if !errors.As(err, &mismatch) || !errors.As(err, &unknown) || Retryable(err) || strings.Contains(err.Error(), "secret") || mismatch.Requested != "image" || len(mismatch.Observed) != 1 || mismatch.Observed[0].Mime != "video/mp4" {
++		t.Fatalf("mismatch contract changed: %v retryable=%v", err, Retryable(err))
++	}
++}
++
++func videoOnlyEvents(messageID string) []map[string]any {
++	return []map[string]any{
++		{"event_name": "message.user", "message_id": messageID, "text": "draw a still frame"},
++		{"event_name": "message.assistant", "message_id": "assistant-" + messageID,
++			"payload": map[string]any{"text": "I made a video.", "status": "completed", "metadata": map[string]any{"message_kind": "message"}}},
++		{"event_name": "delta.presentation", "payload": map[string]any{"kind": "video", "videos": []any{
++			map[string]any{"path": "sandbox://workspace/out/clip.mp4", "mime": "video/mp4"}}}},
++		{"event_name": "turn.completed"},
++	}
++}
++
++func shortenTextSettle(t *testing.T) {
++	t.Helper()
++	previous := textSettle
++	textSettle = 20 * time.Millisecond
++	t.Cleanup(func() { textSettle = previous })
++}
++
++func TestGenerateImageSettledAsVideoIsTypedMismatch(t *testing.T) {
++	shortenTextSettle(t)
++	site, gateway := fakemuse.NewWithGateway()
++	defer site.Close()
++	var posts atomic.Int32
++	var mu sync.Mutex
++	var messageID string
++	var progress []int
++	gateway.RequestObserved = func(_ hatch.Service, method, path string) {
++		if method == "POST" && path == "/chat/stream" {
++			posts.Add(1)
++		}
++	}
++	gateway.ChatAcknowledgement = func(_, mid string) ([]byte, bool) {
++		mu.Lock()
++		messageID = mid
++		mu.Unlock()
++		return nil, false
++	}
++	gateway.HistoryResponse = func(string) ([]byte, bool) {
++		mu.Lock()
++		mid := messageID
++		mu.Unlock()
++		if mid == "" {
++			return fixedHistory(nil), true
++		}
++		return fixedHistory(videoOnlyEvents(mid)), true
++	}
++	engine, account := newTurnTestProto(t, site.URL)
++	_, err := engine.Generate(context.Background(), account, GenRequest{Prompt: "draw a still frame", Kind: "image", Timeout: 5 * time.Second, OnProgress: func(percent int) {
++		mu.Lock()
++		progress = append(progress, percent)
++		mu.Unlock()
++	}})
++	var mismatch *MediaTypeMismatch
++	if !errors.As(err, &mismatch) || len(mismatch.Observed) != 1 || mismatch.Observed[0].Mime != "video/mp4" || mismatch.Observed[0].Kind != "video" || posts.Load() != 1 {
++		t.Fatalf("image request did not surface the settled video: %v posts=%d", err, posts.Load())
++	}
++	if _, ok := err.(interface{ Unwrap() error }); !ok || Retryable(err) {
++		t.Fatal("mismatch remained replayable")
++	}
++	saw35, saw100 := false, false
++	mu.Lock()
++	defer mu.Unlock()
++	for _, percent := range progress {
++		if percent == 35 {
++			saw35 = true
++		}
++		if percent == 100 {
++			saw100 = true
++		}
++	}
++	if !saw35 || saw100 {
++		t.Fatalf("adapter progress stages = %v", progress)
++	}
++}
++
++func TestRecoverImageAnchorWithOnlyVideoIsMismatchAndDoesNotGenerate(t *testing.T) {
++	shortenTextSettle(t)
++	site, gateway := fakemuse.NewWithGateway()
++	defer site.Close()
++	var posts atomic.Int32
++	gateway.RequestObserved = func(_ hatch.Service, method, path string) {
++		if method == "POST" && path == "/chat/stream" {
++			posts.Add(1)
++		}
++	}
++	gateway.HistoryResponse = func(sid string) ([]byte, bool) {
++		if sid != testTurnSID {
++			return fixedHistory(nil), true
++		}
++		return fixedHistory(videoOnlyEvents("original-user")), true
++	}
++	engine, account := newTurnTestProto(t, site.URL)
++	_, err := engine.RecoverMediaTurn(context.Background(), account, testTurnSID, "original-user", "image", 3*time.Second)
++	var mismatch *MediaTypeMismatch
++	if !errors.As(err, &mismatch) || len(mismatch.Observed) != 1 || mismatch.Observed[0].Kind != "video" || mismatch.Observed[0].Mime != "video/mp4" || posts.Load() != 0 {
++		t.Fatalf("recovery generated or hid the original video: %v posts=%d", err, posts.Load())
++	}
++}
