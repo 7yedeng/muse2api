@@ -1,10 +1,10 @@
 # 高级原生创作项目协议
 
-实现为独立advanced网关；原兼容模式合同保持。默认单用户实例，本协议不自动提供客户账号数据库。
+实现为独立 advanced 网关；原兼容模式合同保持。已有授权入口和 API Key 的调用者可使用任意 HTTP 客户端接入；Python 脚本、Skill 和本地 manifest 均为可选工具实现。默认单用户实例，本协议不自动提供客户账号数据库。
 
 ## 1. 要解决的事情
 
-一个外部 AI 使用自己的 API Key，为一项需求创建本地项目。项目取得一个服务器签发的 `mcv-…` 会话 ID；后续图片生成、指定图片修改和视频生成，绑定到该项目的同一 Muse 原生会话。另一项独立需求创建另一份项目 manifest，取得另一条原生会话。同一个 Key 可以有多个项目。
+一个外部 AI 或其他应用使用自己的 API Key，为一项需求创建项目绑定，并持久保存需求与服务器签发的 `mcv-…` 会话 ID 的关联。后续图片生成、指定图片修改和视频生成，绑定到该项目的同一 Muse 原生会话。另一项独立需求创建另一条项目绑定。同一个 Key 可以有多个项目；关联可以存入应用数据库、KV 或文件，不要求在本机创建 manifest。
 
 服务器持久保存 `owner → mcv → 已认证上游工作区及 SID → 每轮 ACK/资源` 的关联。调用者只收到不透明的 mcv/turn/file/video ID，不传入 Muse SID，不接触上游登录会话。API Key 是鉴权身份，不是对话 ID；会话历史与缓存也不是同一个概念。
 
@@ -18,9 +18,11 @@
 
 ## 2. Base URL、鉴权与身份
 
-调用器用MUSE_BASE_URL指定自己授权的入口，默认http://127.0.0.1:18688；自有域名须HTTPS，可写https://muse-api.example.com/v1。以下路径包含/v1。Authorization为调用者的Bearer Key，不把凭据放URL或prompt。
+HTTP 客户端使用调用者配置的授权入口；本文的 `base_url` 定义为末尾不带 `/v1` 的服务根，例如 `https://muse-api.example.com`，以下路径已包含 `/v1`。若传入地址已带末尾 `/v1`，直接 HTTP 实现应先统一去除这份末尾前缀、保留其他路径，再拼接本文路径，避免 `/v1/v1`。Authorization 为调用者的 Bearer Key，不把凭据放 URL 或 prompt。使用已有云端入口不需要本机监听端口或服务器 SSH。
 
-默认高级网关是单用户：所有客户端共享一枚实例Key和持久owner。每个项目分配独立mcv/SID；同Key不同客户端共享权限，不构成多租户。公网请求不能指定X-Muse-Owner，默认网关会拒绝该头。owner标识存私密数据目录，不随Key字符串变化；但客户端scope包含origin和Key摘要，更换Key后的旧manifest必须核对迁移，不能绕过unknown。
+附带 Python 调用器用 `MUSE_BASE_URL` 指定入口，允许带末尾 `/v1` 并自动规范化；调用云端时显式配置该变量，其本机部署默认值不是云端目标。本文描述接口合同，示例不自动执行；阅读文档或离线接入检查不需要发出真实 HTTP 请求。
+
+默认高级网关是单用户：所有客户端共享一枚实例 Key 和持久 owner。每个项目分配独立 mcv/SID；同 Key 不同客户端共享权限，不构成多租户。公网请求不能指定 X-Muse-Owner，默认网关会拒绝该头。owner 标识存私密数据目录，不随 Key 字符串变化；调用方保存的关联应区分入口与凭据权限域。附带调用器的 scope 包含 origin 和 Key 摘要，更换 Key 后的旧关联/manifest 必须核对迁移，不能绕过 unknown。
 
 自建多客户中转时，只在私有内部入口显式启用MUSE2API_TRUST_RELAY_OWNER=true。受信边缘认证客户，用稳定的user/key命名空间生成64位hex owner并覆盖内部Authorization；丢弃公网owner、Cookie与任意头。内部网关Key不能发给客户。Sub2API/NewAPI/CPA需自定义控制端点、头白名单、资源归属和幂等接线，不因填一个OpenAI上游地址自动获得这些能力。
 
@@ -60,8 +62,8 @@
 
 ```json
 {
-  "client_id": "muse-project-cli-v1",
-  "client_chat_id": "cup-lab-20261128-demo",
+  "client_id": "my-http-app",
+  "client_chat_id": "your-project-unique-id",
   "title": "白瓷杯短片",
   "mode": "native",
   "input_mode": "delta"
@@ -157,7 +159,9 @@ Idempotency-Key: <原RID>
 
 Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK、幂等索引、输出 file-ID 与引用 SHA。数据目录只能由一个 writer 实例打开；服务重启时原 running 转 unknown，原 reserved 因 SDK 尚未调用而转为 failed/not_dispatched。写盘失败会停止后续更新，重载持久状态后再决定恢复，不能凭未落盘的内存结果宣告成功。
 
-本地 manifest 保存项目身份、mcv、原 RID、版本、引用/父资产 SHA、turn/video/file-ID 和下载结果；不保存 Key、Cookie、裸 SID 或 base64 正文。canonical receipt 仍位于当前用户 `~/.muse-cloud-api/<scope>/`，manifest 只是投影与引用，旧 unknown 不被覆盖为新回执。项目文件锁只保护该机器同一 manifest；跨机器仍依靠服务器串行、revision 和持久幂等。
+调用方持久保存项目身份、入口/权限域、mcv、原 RID 与原请求指纹、版本、状态、引用/父资产 SHA、turn/video/file-ID 和下载结果。数据库、KV 或文件都可以承载这些关联；凭据走独立私密配置，关联记录不嵌入 Key、Cookie、裸 SID 或 base64 正文。更换应用或设备仍保留原身份、原请求和 unknown 状态，跨机器依靠服务器串行、revision 和持久幂等。
+
+附带 Python 调用器使用本地 manifest 实现上述关联；canonical receipt 位于当前用户 `~/.muse-cloud-api/<scope>/`，manifest 只是它的投影与引用，旧 unknown 不被覆盖为新回执。这些路径和文件格式不是 HTTP 协议要求。工具的文件锁只保护该机器同一 manifest，不能代替服务端版本与归属保护。
 
 原 legacy 请求不加绑定头时沿用既有行为。旧视频有持久任务幂等；旧图片/聊天不能因此被说成已有新的持久执行幂等。旧聊天的角色历史是由适配器显式序列化进 prompt，并非本协议的原生 SID 绑定。旧附件理解可使用 PDF、WAV/MP3、MP4 的现有 Chat 文件合同；本候选未把音频/PDF/MP4 加为媒体生成参考，也没有把理解接口变成工具执行接口。
 
@@ -165,7 +169,7 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 
 ## 8. 会话、缓存和素材不是同一层状态
 
-本协议的 mcv/SID 保存创作上下文，ACK 用来定位轮次；canonical receipt 和服务端幂等索引用来识别同一操作，文件存储保留真实素材，受信边缘的资源索引 记录资源归属/计费。它们各有用途，不能互相替代。重复 RID 返回原结果是操作去重，不代表模型提示词缓存命中。
+本协议的 mcv/SID 保存创作上下文，ACK 用来定位轮次；调用方操作回执（附带工具称 canonical receipt）和服务端幂等索引用来识别同一操作，文件存储保留真实素材，受信边缘的资源索引记录资源归属/计费。它们各有用途，不能互相替代。重复 RID 返回原结果是操作去重，不代表模型提示词缓存命中。
 
 本次没有实现或宣称上游 prompt/KV cache、缓存折扣、固定缓存时长。会话历史存在不保证全部历史始终在模型当前上下文中；SDK 只预检前轮 ACK 是否还在当前 history 窗口，无法确认时停止，不偷偷新开 SID。缓存命中、同一上游账号的路由粘性，以及该账号中同一条原生会话，是三个独立条件。同一个 Key 也不会自动决定其中任一项。
 
@@ -175,7 +179,7 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 
 2026-12-01 客户端与协议增量：仅当实际 `GET /v1/muse/capabilities` 返回布尔值 `async_images:true` 时启用。本文说明源码合同和调用方法，不把本机离线验证当作目标服务器已经部署或账号生成成功；生产部署和真实验收需另行确认。
 
-只对**全新 native 项目**的 `POST /v1/images/generations` 或 `/v1/images/edits` 在原请求体增加 `"async":true`。JSON 使用布尔值，multipart 使用同名文本字段 `true`，图片引用形式和限制保持原合同；继续使用原 `Idempotency-Key`、`X-Muse-Conversation-Id`、`X-Muse-Expected-Revision`，没有新增异步头或独立图片任务路由。视频不接受这个图片 async 字段。
+只对 **native 项目中的全新图片/改图操作**，在 `POST /v1/images/generations` 或 `/v1/images/edits` 请求体增加 `"async":true`；同一 mcv 可以继续新增操作，不需要为每张图新建会话。JSON 使用布尔值，multipart 使用同名文本字段 `true`，图片引用形式和限制保持原合同；继续使用该操作保存的 `Idempotency-Key`、`X-Muse-Conversation-Id`、`X-Muse-Expected-Revision`，没有新增异步头或独立图片任务路由。旧 RID 不补字段，视频不接受这个图片 async 字段。
 
 新任务先持久化原 turn 并启动该轮后台执行，立即返回 HTTP 202 的任务句柄。下面的省略 ID 是格式示意，实际必须使用响应中的完整 ID：
 
@@ -187,12 +191,12 @@ Gateway 的 `creative/state.json` 保存会话、原工作区/SID、版本、ACK
 }
 ```
 
-image 和 edit 的 kind 都为 image，原端点由本地操作记录绑定。初始 202 可能没有 result/data；它只证明接收了原轮次，不证明图片成功。确认版本不得超过该轮版本；极快完成时 running 快照的 confirmed_revision 也可能已达到 revision，不应硬编码减一关系。
+image 和 edit 的 kind 都为 image，原端点由调用方持久保存的操作记录绑定。初始 202 可能没有 result/data；它只证明接收了原轮次，不证明图片成功。确认版本不得超过该轮版本；极快完成时 running 快照的 confirmed_revision 也可能已达到 revision，不应硬编码减一关系。
 
 随后仅 `GET /v1/muse/turns/{原turn}`。HTTP 断开且没有 turn-ID 时，使用原 mcv 和原 RID 的 operation GET 查回同一轮次；不再发送原提示词。完成后响应为同一个 muse.turn，顶层和 muse 继续 `async:true`，`state:completed` 且包含 `result:{created,data:[{file_id,url}],muse:{...}}`。GET 的图片结果始终是 file-ID/鉴权 URL 格式，原 POST 即使选择 b64_json 也不改变 GET 合同。保存真实 data 后按原 Key/mcv 下载并校验 SHA。
 
-新项目调用器对 image/edit 自动采用这个流程，首次提交后默认等待最多 900 秒，仅 GET 原 turn。等待超时或中断后继续 `resume --request-id <原RID> --wait --timeout 900`。若 turn 声称 completed 却没有真实 result.data，保存 needs_reconciliation 并停止，不能把接收 ACK 当图片，也不能再提交一份来补图。显式 --recover 仍受原 ACK 和工作区约束，本次没有增加自动 recover。
+任意 HTTP 客户端都可按上述流程只查询原 turn；等待间隔与总等待时间由应用管理，超时或中断后也继续原 turn/operation 查询。附带 Python 项目调用器自动执行该流程，默认最多等待 900 秒，随后可用 `resume --request-id <原RID> --wait --timeout 900` 接续。若 turn 声称 completed 却没有真实 result.data，保存 needs_reconciliation 并停止，不能把接收 ACK 当图片，也不能再提交一份来补图。显式 recover 仍受原 ACK 和工作区约束，本次没有增加自动 recover。
 
-每个新图片操作保存 delivery_mode 和原请求体指纹。能力升级只影响新操作：旧 RID 固定原模式；旧 manifest 没有该字段时按 sync 校验；原 unknown、canonical receipt 和原 hash 保留，不向旧请求补 async、不改 hash、不换 ID 或账本绕过未知状态。后台异步只改变 HTTP 等待方式，不增加模型并发，也不保证上游会完成。
+调用方为每个新图片操作保存原同步/异步模式和原请求体指纹；附带工具将该本地记录字段命名为 delivery_mode，它不是新的 HTTP 参数。能力升级只影响新操作：旧 RID 固定原模式；工具的旧 manifest 没有该字段时按 sync 校验；原 unknown、操作回执和原 hash 保留，不向旧请求补 async、不改 hash、不换 ID 或账本绕过未知状态。后台异步只改变 HTTP 等待方式，不增加模型并发，也不保证上游会完成。
 
 没有 async_images:true 时，新调用器兼容旧同步图片合同；省略/false 保持旧同步行为。legacy 未绑定图片不会自动成为持久 turn。同步图片可能在外层代理超时后仍占用网关执行槽；不应靠延长客户端超时或重复 POST 解决。`gateway_busy` 是网关共享执行槽繁忙：同一网关实例的 chat、图片、视频、多个 Key、项目和客户端共享并发 1；不同实例/账号的容量另行核实。429 不自动等同于 Meta 限流，524/5xx 也不能证明请求没有执行。先查询原 turn/operation 和在途状态，不自动 POST 重试。
