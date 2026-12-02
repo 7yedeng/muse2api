@@ -13,6 +13,7 @@ description: 使用自己的 Muse 兼容 API Base URL 和 Key，通过 HTTP 持�
 - Key负责权限，mcv负责会话，RID负责一次作品。每件授权新作品独立RID，所有项目不复用；同一项目image/edit/video持续绑定工作区/SID。修改图片或图生视频必须选择真实file-ID或图片，保留SHA与父资产；不只说“上一张”。
 - 按调用 SOP 的 HTTP 端点创建和读取媒体。可选 `scripts/muse_project.py` 封装项目媒体，`scripts/muse_cloud.py` 封装 models、chat/附件理解、upload 和 file。当前 bound_chat=false。不要把生成要求放进旧 chat 绕过媒体回执，也不要把音频/PDF/MP4当生成参考。
 - 视频 ACK 不是成品。默认只 GET 原 turn/video；缺 turn-ID 时用原 mcv/RID 做 operation GET。unknown、断线、502 或等待中断后不换 RID/Key/机器/账本补发；404 不证明未生成。仅在明确恢复原 ACK 时 POST 原 turn/recover，随后 GET，不发新提示词；配套调用器对应 resume 与显式 --recover。
+- 目标声明 relay_billing.version=2 时，402按独立 billing.state 处理：measurement_pending 等服务方核计量；payment_pending 仅在调用者费用授权内补足后查询原任务。保留原mcv/RID/turn及billing.request_id，不重新生成；reserve不是最高消费或时长上限。详见[收费中转状态](references/protocol.md#可选收费中转的能力与状态)。
 - 保存原入口/权限域、mcv、版本、RID、原请求与回执、文件和 SHA；选择配套脚本时同时保留 canonical receipt 与 manifest。旧兼容模式有独立任务/账本，不迁移或重做旧 unknown；换 Key 不自动继承旧资源，安装新 Skill 不是补发授权。
 - SDK校验fresh认证工作区及实际lease，追加前核原SID/ACK；工作区变更/锚点丢失时停止。VMID不是官方AccountID，IdentityVerified邮箱标志不被伪造。上下文、人物与音色不是永久或固定保证。
 

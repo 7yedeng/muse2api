@@ -37,6 +37,7 @@ python -B muse_project.py --manifest <同一路径> resume --request-id <原RID>
 2. 不删除、覆盖或迁移旧unknown canonical receipt；不换Key、机器、RID或state目录绕过保护。相同RID改prompt/参考/会话也不允许。
 3. 只有我明确要求恢复原轮次时才POST原turn的/recover，配套工具对应--recover；一次恢复后GET查询，不再提交prompt、不新增Generate。底层连接可能鉴权/唤醒/注册节点，这不等于新创作，也不能宣传所有请求都是GET。缺原ACK、账号改变或仍运行时保留原任务，不猜会话、不自动再恢复。
 4. 原始错误和已有输出都保留。报障包含时间及时区、端点、原RID、mcv/turn/video-ID、HTTP和固定错误码，不发送Key、Cookie、Authorization或未经脱敏的私密文件。
+5. 目标能力声明relay_billing.version=2时，402读取独立billing.state：measurement_pending等待服务方核计量，payment_pending仅在我的费用授权范围内补足后查询原任务。保留原mcv、RID、turn/video和billing.request_id，不重新生成或自动充值。reserve是资金预留，不是最高消费或生成时长上限；具体金额单位和预留规则以目标声明为准，不猜币种或费率。
 
 交付标准：
 - queued/ACK、HTTP成功和文件下载只是不同阶段，不能提前声称成品完成。

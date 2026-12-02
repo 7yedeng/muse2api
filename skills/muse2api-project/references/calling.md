@@ -74,6 +74,8 @@ X-Muse-Conversation-Id: <SAVED_MCV>
 
 响应中断且没有 turn-ID 时，用原 mcv 和原 `Idempotency-Key` 请求 `GET /v1/muse/conversations/{mcv}/operation` 查回同一轮次；429、524、unknown 或查询 404 均不自动重发创作 POST。显式恢复和错误语义见[协议](protocol.md#6-查询恢复与下载)。
 
+若能力声明 `relay_billing.version=2`，HTTP 402 应读取独立的 `billing.state`：`measurement_pending` 等待服务方核对实际媒体计量；`payment_pending` 在调用者费用授权范围内补足后，只查询同一原任务。保存原 mcv、RID、turn/video 和 `billing.request_id`，不把待结算当生成失败而再 POST。`X-Muse-Billing-Reserve` 是资金预留，不是最高消费或生成时长限制，实际费用可能超过预留。已结算作品仍使用有效原 Key 读取，撤销或过期 Key 依然拒绝。金额单位、预留和状态以目标入口的实际声明为准，完整规则见[收费中转状态](protocol.md#可选收费中转的能力与状态)。
+
 ## 1. 可选：使用 Python / Skill 调用器
 
 以下脚本示例是上面 HTTP 流程的一种可选实现。选择该工具时才需要 Python 3.10+ 和配套 `skills/muse2api-project/scripts/muse_cloud.py`、`muse_project.py`，均只用 Python 标准库。显式设置 `MUSE_BASE_URL` 为实际授权的云端 HTTPS 入口；CLI 允许地址带末尾 `/v1` 并会自动规范化，不需要再重复添加前缀。脚本的本机部署默认值不是云端目标。脚本拒绝远程明文 HTTP、URL 凭据和跨域重定向。使用自己实例的 Key，或受信中转给该调用者签发的独立 Muse Key；登录网站的密码、Meta 邮箱验证码和 API Key 是不同凭据。
