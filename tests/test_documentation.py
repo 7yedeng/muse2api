@@ -1,4 +1,5 @@
 from pathlib import Path
+import importlib.util
 import re
 import unittest
 from urllib.parse import unquote, urlsplit
@@ -7,6 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_advanced_skill_references_match_canonical_documents(self):
+        spec = importlib.util.spec_from_file_location("sync_advanced_skill_docs", ROOT / "scripts/sync_advanced_skill_docs.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual([], module.sync(check=True), "Run scripts/sync_advanced_skill_docs.py after editing the canonical HTTP documents")
+
     def test_relative_markdown_links_resolve_inside_the_source_tree(self):
         files = [ROOT / "README.md", ROOT / "CONTRIBUTING.md"]
         for folder in ("docs", "skills", "LICENSES", "browser-extension", ".github"):

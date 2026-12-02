@@ -1,0 +1,11 @@
+{
+  "listen": "127.0.0.1:18690",
+  "key_env": "MUSE_ROUTER_API_KEY",
+  "trust_relay_owner": true,
+  "state_file": "data/router/state.json",
+  "legacy_default_slot": "primary",
+  "slots": [
+    {"id": "primary", "url": "http://127.0.0.1:18688", "key_env": "MUSE_PRIMARY_API_KEY"},
+    {"id": "second", "url": "http://127.0.0.1:18788", "key_env": "MUSE_SECOND_API_KEY", "disabled": true}
+  ]
+}

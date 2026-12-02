@@ -6,7 +6,7 @@
 
 先查询实际入口的协议能力；旧兼容模式不具备原生项目控制端点，能力握手不符时停止。全新 image/edit 只有在能力明确 `async_images:true` 时才提交 `async:true`，先接收 202 `muse.turn`，再只 GET 原 turn，取得真实 `result.data` 后下载。无此能力保留原同步模式；源码和工具的离线验证不代表目标服务器已部署或账号生成成功。
 
-旧 RID、旧 unknown 和 canonical receipt 保留原模式与原 hash，不补 async、不换 ID 或账本再 POST。`gateway_busy` 是网关共享并发 1，chat/媒体、多个 Key/项目/客户端共用执行槽；外层超时后原执行可能仍在进行。429、524 或等待中断后先恢复原操作，不自动重试创作 POST。完整响应和边界见协议中的“图片异步接收与原任务查询”。
+旧 RID、旧 unknown 和 canonical receipt 保留原模式与原 hash，不补 async、不换 ID 或账本再 POST。`gateway_busy` 表示所绑定上游账号的执行槽繁忙；单账号默认并发 1，chat/媒体及多个 Key/项目/客户端共享该账号执行槽；外层超时后原执行可能仍在进行。429、524 或等待中断后先恢复原操作，不自动重试创作 POST。完整响应和边界见协议中的“图片异步接收与原任务查询”。
 
 ## 0. 任意 HTTP 客户端的最小流程
 

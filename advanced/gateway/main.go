@@ -32,6 +32,9 @@ func main() {
 	defer client.Close()
 	var err error
 	s := newGateway(ctx, key, client, login.Login, proxy)
+	if err := s.configureListenAddress(os.Getenv("MUSE_LISTEN_ADDRESS")); err != nil {
+		log.Fatal("MUSE_LISTEN_ADDRESS must use a numeric loopback IP and an explicit valid port")
+	}
 	if err := s.enableMedia("data"); err != nil {
 		log.Fatal("media task storage could not be initialized")
 	}
@@ -40,6 +43,7 @@ func main() {
 		log.Fatal("Private session storage is not configured correctly")
 	}
 	if os.Getenv("MUSE_TRUST_RELAY_OWNER") == "true" {
+		s.trustedRelayOwner = true
 		log.Print("Private relay-owner mode enabled; expose only through a trusted authenticated edge")
 	} else {
 		s.standaloneOwnerID, err = loadStandaloneOwner("data/private")
@@ -66,7 +70,7 @@ func main() {
 	}
 	password = ""
 	server := &http.Server{
-		Addr: listenAddress, Handler: s, ReadHeaderTimeout: 5 * time.Second,
+		Addr: s.listenHost, Handler: s, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 120 * time.Second, IdleTimeout: time.Minute,
 		MaxHeaderBytes: 16 << 10,
 	}
@@ -76,7 +80,7 @@ func main() {
 		defer stop()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("Muse local gateway: http://%s/setup (loopback only)", listenAddress)
+	log.Printf("Muse local gateway: http://%s/setup (loopback only)", s.listenHost)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("gateway stopped; verify the local port is available")
 	}

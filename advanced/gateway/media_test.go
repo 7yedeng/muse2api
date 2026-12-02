@@ -57,6 +57,7 @@ func imageBytes(t *testing.T) []byte {
 	return out.Bytes()
 }
 func videoBytes() []byte {
+	// MIME/routing fixture only; these bytes contain no playable video track.
 	return []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'm', 'p', '4', '2', 'i', 's', 'o', 'm', 0, 0, 0, 8, 'm', 'd', 'a', 't'}
 }
 func mediaFixture(t *testing.T) (*gateway, *fakeMediaClient) {
@@ -134,7 +135,7 @@ func TestVideoTaskIdempotencyProgressAndOwnerIsolation(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		data := videoBytes()
+		data := mp4MetadataFixture(1280, 720, 3.25)
 		if os.WriteFile(filepath.Join(g.media.mediaDir, "completed.mp4"), data, 0600) != nil {
 			return nil, errors.New("synthetic output failed")
 		}
@@ -170,7 +171,7 @@ func TestVideoTaskIdempotencyProgressAndOwnerIsolation(t *testing.T) {
 	close(release)
 	waitVideo(t, g, id, "completed")
 	content := mediaRequest(g, "GET", "/v1/videos/"+id+"/content", nil, "", "owner-a", "")
-	if content.Code != 200 || !bytes.Equal(content.Body.Bytes(), videoBytes()) {
+	if content.Code != 200 || !bytes.Equal(content.Body.Bytes(), mp4MetadataFixture(1280, 720, 3.25)) {
 		t.Fatal("completed video file was not delivered")
 	}
 	final := responseMap(t, mediaRequest(g, "GET", "/v1/videos/"+id, nil, "", "owner-a", ""))

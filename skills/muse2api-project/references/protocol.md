@@ -121,6 +121,8 @@ X-Muse-Expected-Revision: 0
 
 未知字段会被拒绝。本版本没有原生 `seconds`、`size`、`seed`、工具调用或独立 TTS 接口；时长、画面比例、音轨要求可写入 prompt，但不构成硬参数保证。相同 SID 可保留上下文，不保证人物外观、音色、配乐或采样一致，也不声明无限上下文。
 
+新派发的图片生成和改图会在原提示词之后补充输出要求：明确静态 image、请求的数量、返回真实图片文件，有参考图时明确按参考编辑或变换；视频会明确 video 及真实视频文件。原提示词、参考文件、输入指纹和幂等身份保持原样。这是适配器发送给上游的文字约束，没有增加原生媒体 `mode`、`seconds` 等硬参数，也不保证上游一定按数量或类型完成；仍须核对实际媒体。该补充只用于新创作派发，不会重写旧 RID、旧 unknown 或 recover 的原轮次。
+
 ## 5. 轮次、版本与状态
 
 每次新的创作先持久 `reserved`，再持久 `running`，最后才调用 SDK。reservation 将会话 revision 加一；只有确认的 `completed` 或 `failed` 才推进 confirmed_revision 并释放 pending。服务端按上游账号串行执行；同一会话不会并发追加轮次。不同项目也可能因该账号繁忙收到 429。
@@ -136,6 +138,8 @@ X-Muse-Expected-Revision: 0
 会话资源 state 为 `pending_first_turn`、`ready` 或 `blocked`。下一轮发送前查询会话，要求 revision==confirmed_revision、无 pending，然后保存本轮 expected revision。出现 revision conflict 时先核对正在工作的其他调用器，不能直接加一重发。旧 turn 的 `muse.revision` 固定为该轮版本；其 confirmed_revision 不超过该轮 revision。会话当前全局版本以 GET conversation 为准。
 
 媒体响应体中的 `muse` 及允许透传的响应头包含：conversation_id / `X-Muse-Conversation-Id`、turn_id / `X-Muse-Turn-Id`、revision / `X-Muse-Revision`、confirmed_revision / `X-Muse-Confirmed-Revision`、state / `X-Muse-Turn-State`。不会返回 native SID 或原生 ACK。异常时也应保存能够校验归属的 muse 元数据。
+
+原生轮次执行失败或产物无法确认时，网关向标准错误输出写入固定字段的诊断事件，保留公开 turn/mcv、生成或恢复阶段、耗时、固定终态与原因类别；SDK 原始错误只转换为允许的类别和标记。日志不输出原生 SID、ACK、owner、提示词、资源地址或原始错误文本。日志不会改变 unknown 围栏或触发重放；出现匹配媒体缺失时仍保留原操作并按原身份查询。
 
 未启用 async:true 的 image 未完成重取响应通常为 HTTP 409；已失败通常为 503，并带 muse。video 新创建返回 202；后续 GET 返回同一 video-ID 与 status：reserved 映射 queued，running 映射 in_progress，unknown/failed/completed 保持相应状态。HTTP 成功、queued 和 ACK 均不代表作品生成完成。
 
@@ -200,3 +204,33 @@ image 和 edit 的 kind 都为 image，原端点由调用方持久保存的操�
 调用方为每个新图片操作保存原同步/异步模式和原请求体指纹；附带工具将该本地记录字段命名为 delivery_mode，它不是新的 HTTP 参数。能力升级只影响新操作：旧 RID 固定原模式；工具的旧 manifest 没有该字段时按 sync 校验；原 unknown、操作回执和原 hash 保留，不向旧请求补 async、不改 hash、不换 ID 或账本绕过未知状态。后台异步只改变 HTTP 等待方式，不增加模型并发，也不保证上游会完成。
 
 没有 async_images:true 时，新调用器兼容旧同步图片合同；省略/false 保持旧同步行为。legacy 未绑定图片不会自动成为持久 turn。同步图片可能在外层代理超时后仍占用网关执行槽；不应靠延长客户端超时或重复 POST 解决。`gateway_busy` 是网关共享执行槽繁忙：同一网关实例的 chat、图片、视频、多个 Key、项目和客户端共享并发 1；不同实例/账号的容量另行核实。429 不自动等同于 Meta 限流，524/5xx 也不能证明请求没有执行。先查询原 turn/operation 和在途状态，不自动 POST 重试。
+
+
+## 10. 账号池与可信结算关联
+
+可选的 [Router](https://github.com/7yedeng/muse2api/tree/main/advanced/router#readme) 位于可信 Relay/Bridge 与独立 Gateway 之间。每个槽位对应独立授权账号、独立数据目录和执行锁。仅新项目分配槽位；原 mcv、turn、file、video、operation 查询和恢复始终回原槽。客户端继续保存项目关联，不指定上游账号；一个 Key 的不同项目可以分配到不同槽，单项目仍串行。已经 ACK、未知或失去响应的操作不得换号重新生成。
+
+推荐创建项目后携带原 X-Muse-Conversation-Id 上传，再在该项目引用 file-ID。跨槽已有 file-ID 不自动复制；需要迁移时明确选择原本地文件，在目标项目重新上传。同 Key 的项目连续性不等于跨 Key 资源授权；换 Key 不自动继承，也不能用新 Key 重发旧 unknown。
+
+完成 video 的 seconds、width、height 来自保存的实际媒体元数据，native video 与 turn.result 采用相同来源。MP4 以实际视频轨道容器元数据优先；缺时长、损坏或不能可靠计量时省略 seconds，不能默认一秒或采用提示词时长。seconds 是输出元数据，不是新增的生成硬控制；容器时长可读也不代表完整解码、音轨或内容质量已验收。
+
+可信计费 Relay 可在清除客户伪造值后发送单值 X-Muse-Billing-Task（64位小写hex）。只有显式 trusted relay-owner 模式接受；standalone 拒绝。该关联随初始执行意图和生成文件持久保存，在 turn/video/file JSON 中返回 billing_task_id，内容响应携带同名 X-Muse-Billing-Task。旧无关联任务不被追认新计费身份；相同原操作不能改关联。此 ID 只是服务间关联，不能替代鉴权、owner 或结算证明。
+
+内部 GET /v1/muse/billing-tasks/{64hex} 按已认证 owner 查询该原任务，覆盖 native 轮次与有新关联的 legacy 图片/视频；它不调用 Generate 或 recover。外层 Relay 不应将该入口直接作为客户 API 暴露。Router 按原持久意图固定槽，不依赖客户先收到作品 ID；所有代理需保留关联和 owner 的可信来源。
+
+Gateway 和 Router 不替代中转站的钱包与结算账本。收费中转应在派发前持久登记原请求和报价/资金预留，完成后以真实媒体计量在同一持久事务完成收费、日志与状态；状态查询、直接下载和无人轮询后的后台处理共用原任务。待计量、待支付、失败与已结算须分开，不用零费用错误日志代替结算成功。余额或额度耗尽可以阻止新创作，已结算资源仍须在有效 Key 与正确 owner 下可取回。具体费率、币种和预留规则由各部署明确声明，本协议不预设维护者站点或价格。
+
+
+### 可选收费中转的能力与状态
+
+中转可在 capabilities 返回 relay_billing。仅在实际声明 version=2 与 reserve_header=X-Muse-Billing-Reserve 时采用该扩展：图片按服务公布的完成任务单位，视频按实际媒体秒数向上取整，价格在准入时冻结。金额单位由 reserve_amount_unit 标明；account_balance_unit 不等于宣称美元或人民币。普通 Gateway/Router 不负责钱包，不伪造此能力。
+
+视频的可选 X-Muse-Billing-Reserve 是资金预留，不是 max_spend。默认值可能缩小到可用余额与原 Key 限额，客户显式值不足则拒绝；实际费用可超过预留，不足时保留原任务与 payment_pending。它不控制上游生成时长，也不允许生成器接收新的 seconds 参数。应先确认调用者的费用授权，不通过提高预留自动重做作品。
+
+服务端以独立 billing:{state,request_id} 报告财务情况，不能把它塞入 muse.state。muse_settlement_pending 需要区分 measurement_pending（实际媒体计量未确认）与 payment_pending（资金不足）；前者交服务方核对，后者补足费用后查询同原任务。muse_settlement_unavailable/网络错误均不授权重发；202、queued、running 保持原任务查询流程。已结算本人资源允许零余额/限额耗尽下读取，撤销/过期 Key 仍拒绝。
+
+明确未派发须有可信中转原请求的持久证明，不能仅凭 400/429/503 或查询404。客户端只在严格的 X-Muse-Dispatch-State:not_dispatched 与 X-Muse-Billing-Task 原关联、响应来源、请求/项目一致且无 turn/ACK/unknown 等矛盾证据时，记录原操作的未派发终态。原 RID 不再次 POST，原投递证据不删除。修正输入后的明确新操作采用新的稳定身份；旧 unknown 不因版本升级自动改成未派发。muse_financial_close_pending 即使证明没有创作，也只表示资金释放仍待核对，不能宣称退款成功。
+
+若创建响应丢失，支持此扩展的收费中转可通过原 `GET /v1/muse/conversations/{mcv}/operation`、原客户 RID 与原 binding 返回持久未派发证明。只有 HTTP 200、两项单值证明头，以及正文 `object:muse.operation`、`state:not_dispatched`、`dispatch_state:not_dispatched`、相同 `billing_task_id`、原 `conversation_id` 和原客户 `request_id` 全部一致，且没有在途/输出矛盾时，客户端才接受。这个 GET 不创建 turn 或作品。普通 404、一般失败正文或缺少证明头不能解除未知状态。
+
+配套调用器把这类查询确认单独保存为绑定原 canonical 回执 SHA、请求指纹及权限域的 resolution；原未知投递回执保持原字节。后续 resume 可在本机读取已验证的终态，不再发原 POST。该扩展只表示创作未派发；资金是否完成释放仍以独立 billing 状态为准。

@@ -2,15 +2,29 @@
 from __future__ import annotations
 import argparse
 import base64
+import ipaddress
 import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from config_utils import read_env, private_path
 from prepare_advanced_sdk import prepare
 
 ROOT=Path(__file__).resolve().parents[1]
+
+def advanced_listener(value):
+    if any(character in value for character in ("?", "#", "/", "\\", "%")):
+        raise ValueError("invalid_advanced_listener")
+    parsed = urlsplit("//" + value)
+    if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError("invalid_advanced_listener")
+    address = ipaddress.ip_address(parsed.hostname or "")
+    if not address.is_loopback or parsed.port is None or not 1 <= parsed.port <= 65535:
+        raise ValueError("invalid_advanced_listener")
+    host = "[" + address.compressed + "]" if address.version == 6 else address.compressed
+    return host + ":" + str(parsed.port)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -32,6 +46,7 @@ def main():
         if args.build_only:
             print("Advanced gateway built; no login or model request was made.");return 0
         values=read_env(args.config)
+        listener=advanced_listener(values.get("MUSE2API_ADVANCED_LISTEN","127.0.0.1:18688"))
         key=values.get("MUSE2API_API_KEY","");session_key=values.get("MUSE2API_SESSION_KEY","")
         if len(key)<32 or len(base64.b64decode(session_key,validate=True))!=32:raise ValueError("invalid_config")
         original=Path(values.get("MUSE2API_DATA_DIR",str(ROOT/"runtime"))).expanduser().resolve()
@@ -41,13 +56,14 @@ def main():
         trust=values.get("MUSE2API_TRUST_RELAY_OWNER","false")
         if trust not in ("true","false"):raise ValueError("invalid_relay_owner_mode")
         environment["MUSE_TRUST_RELAY_OWNER"]=trust
+        environment["MUSE_LISTEN_ADDRESS"]=listener
         environment.pop("MUSE_LEGACY_SESSION_FILE",None)
         if args.import_legacy:
             if not email:raise ValueError("account_email_required_for_legacy_import")
             path=original/"private/session.enc"
             if not path.is_file():raise ValueError("legacy_browser_handoff_not_found")
             environment["MUSE_LEGACY_SESSION_FILE"]=str(path)
-        print("Advanced API/setup: http://127.0.0.1:18688/setup (loopback). Keep the original configuration and encrypted data.")
+        print("Advanced API/setup: http://"+listener+"/setup (loopback). Keep the original configuration and encrypted data.")
         return subprocess.run([str(binary)],cwd=run_dir,env=environment).returncode
     except KeyboardInterrupt:return 130
     except Exception:

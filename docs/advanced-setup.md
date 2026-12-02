@@ -1,6 +1,6 @@
 # 原生创作项目模式：安装与登录
 
-这是独立、可运行的 opt-in 网关。原 `scripts/run.py` 与浏览器扩展流程保持；高级模式由 `advanced/gateway` 和经过校验的 SDK patch 构建，不能与旧服务同时占用18688。两个模式的会话密文、媒体任务和文件合同独立。
+这是独立、可运行的 opt-in 网关。原 `scripts/run.py` 与浏览器扩展流程保持；高级模式由 `advanced/gateway` 和经过校验的 SDK patch 构建，默认不能与旧服务同时占用18688；高级模式可用独立的 MUSE2API_ADVANCED_LISTEN 选择其他数字 loopback 端口。两个模式的会话密文、媒体任务和文件合同独立。
 
 需要 Go（以高级模块go.mod为准）、Python3.10+、Git。初始化一次私密配置：
 
@@ -45,7 +45,7 @@ python scripts/run_advanced.py --import-legacy
 
 ## 自有域名、服务器与回退
 
-网关始终监听`127.0.0.1:18688`，管理与业务在这个独立模块的同一loopback端口。公开TLS反代只允许`/v1/`业务路径，拒绝`/setup`、`/health`和其它路径；保留Host为`127.0.0.1:18688`。示例见[反代配置](../deploy/advanced-nginx.conf)。它面向Python等程序客户端，不自动开放浏览器跨域调用；浏览器前端需要另做明确的Origin/CORS白名单，不能对管理入口解除来源检查。服务器管理走同端口SSH-L，不能公开管理页。
+网关默认监听`127.0.0.1:18688`，可在私密配置中用`MUSE2API_ADVANCED_LISTEN`设置其他数字 loopback IP 和显式端口（直接运行二进制对应`MUSE_LISTEN_ADDRESS`）；不允许非 loopback 监听。管理与业务仍在该实例同一端口。公开TLS反代只允许`/v1/`业务路径，拒绝`/setup`、`/health`和其它路径；Host 必须与该实例配置的 loopback 地址及端口相符，不能用原始公网 Host。示例见[反代配置](../deploy/advanced-nginx.conf)。它面向Python等程序客户端，不自动开放浏览器跨域调用；浏览器前端需要另做明确的Origin/CORS白名单，不能对管理入口解除来源检查。服务器管理走同端口SSH-L，不能公开管理页。
 
 停机前核对所有在途请求，包括同步chat，不只看异步video。单个数据目录只能一个writer。重新登录须保留工作区与SID/ACK绑定；fresh工作区或实际执行lease改变时拒绝，不将VMID当作官方AccountID。
 
@@ -53,4 +53,7 @@ python scripts/run_advanced.py --import-legacy
 
 接下来按[项目调用SOP](advanced-calling.md)使用自己的端点和Key。协议与全部新增端点见[高级协议](advanced-protocol.md)。
 
-高级模式当前固定loopback18688及12分钟操作上下文；原MUSE2API_LISTEN、ADMIN_LISTEN、GENERATE_TIMEOUT属于兼容模式配置，不会静默改变高级模式监听边界。参考图片/下载及SDK等待仍按协议各自限制；不要把生成时长软提示当超时或秒数硬参数。
+高级模式默认loopback18688及12分钟操作上下文；新增高级专用监听配置不复用兼容模式的 MUSE2API_LISTEN、ADMIN_LISTEN、GENERATE_TIMEOUT。参考图片/下载及SDK等待仍按协议各自限制；不要把生成时长软提示当超时或秒数硬参数。
+
+
+多个独立账号的部署和原项目固定路由见 [账号池接线](../advanced/router/README.md)。每份 Gateway 用自己的配置与数据目录、会话加密 Key 和端口；不得把同一个数据目录交给多个进程，也不得复制一份会话冒充独立账号容量。

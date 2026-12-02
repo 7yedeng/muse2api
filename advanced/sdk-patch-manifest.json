@@ -2,7 +2,7 @@
   "module": "github.com/CoolkHz/muse-protocol-go",
   "version": "v0.0.0-20261030101003-573014e7fca5",
   "commit": "573014e7fca56a223b58392ff19cca087e0816d0",
-  "patch_sha256": "542a7534d20fd401a3435cf9a98c9dfb18ff9d1beb26c0fb210f816c15555e78",
+  "patch_sha256": "7b543dae17cf3be3fa5de919731c9bc6637f0d85ed17b6f28325ae8c4c9f9e73",
   "test_credentials_sanitized": 6,
   "files": [
     {
@@ -93,12 +93,12 @@
     {
       "path": "muse/proto.go",
       "before_sha256": "e28132bcc129b3d53252f826037b2e2ff084eced5180979f2efe6860e1e7ae78",
-      "after_sha256": "a988b195727b512fe524f391f80921d176e154906ea02e298e41a4d6242b579b"
+      "after_sha256": "39c448b647291282c28785c794671b597ea696d8c88e9d7cf3259875bf6ef2b6"
     },
     {
       "path": "muse/proto_completion_test.go",
       "before_sha256": "1977a0791b31264f87ad3e59a66f4a52dc5ab98c74b8186856717efa972fed03",
-      "after_sha256": "a56a2deb4218cbf9a188ab8db4a0f56066a594184ca23aba344bbcf5a439b4af"
+      "after_sha256": "a251b66a76605c195e1979728f568fc8d7f9029f0eb47af769ac8078cb415687"
     },
     {
       "path": "muse/proto_e2e_test.go",
@@ -226,8 +226,8 @@
     "muse/mediainfo.go": "efd8f3fa9b2cdd346c48544162fae2290362caadf347064ef7257329baba4fc0",
     "muse/mediainfo_test.go": "3f3c1eca77fcbba11221ae1c1ed4f8112ba6176c768069290f6b928ccb3d1405",
     "muse/poll_test.go": "f359f90f6959434941e77e0c149d8a01aaa924382775e174a4467a24e7945fcc",
-    "muse/proto.go": "a988b195727b512fe524f391f80921d176e154906ea02e298e41a4d6242b579b",
-    "muse/proto_completion_test.go": "a56a2deb4218cbf9a188ab8db4a0f56066a594184ca23aba344bbcf5a439b4af",
+    "muse/proto.go": "39c448b647291282c28785c794671b597ea696d8c88e9d7cf3259875bf6ef2b6",
+    "muse/proto_completion_test.go": "a251b66a76605c195e1979728f568fc8d7f9029f0eb47af769ac8078cb415687",
     "muse/proto_e2e_test.go": "6409e76d2c2b9bff43c20294e1e1cefae4f639f70556cd2abb13d427e8ff1b65",
     "muse/session.go": "b4cada90e67f3288858676293fab1b4cf4721d04181b8cec2ae913ed703fcd83",
     "muse/session_test.go": "ce3924b80c2f3440de8c111dad0d2121c996c806b08a96f612ab45c0dd61649e",
