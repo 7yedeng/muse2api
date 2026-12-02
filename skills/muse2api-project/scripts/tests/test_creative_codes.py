@@ -13,7 +13,10 @@ class Tests(unittest.TestCase):
         codes = ("upstream_identity_unverified", "upstream_workspace_changed", "idempotency_conflict", "project_identity_exists",
             "conversation_not_found", "conversation_operation_pending", "conversation_revision_conflict",
             "creative_store_capacity", "creative_operation_state_changed", "invalid_output_limit",
-            "turn_identity_required", "invalid_idempotency_key", "media_file_missing", "video_not_ready")
+            "turn_identity_required", "invalid_idempotency_key", "media_file_missing", "video_not_ready",
+            "muse_settlement_pending", "muse_admission_unavailable", "muse_settlement_unavailable",
+            "muse_financial_close_pending", "muse_pricing_unavailable", "muse_unavailable", "upstream_state_unknown",
+            "invalid_request_error", "api_error", "authentication_error")
         for code in codes:
             with self.subTest(code=code):
                 class Opener:

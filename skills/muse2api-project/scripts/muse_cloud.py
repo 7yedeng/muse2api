@@ -70,13 +70,180 @@ SAFE_CODES = frozenset({"invalid_api_key", "unauthorized", "forbidden", "insuffi
     "idempotency_conflict", "project_identity_exists", "conversation_not_found", "conversation_operation_pending",
     "conversation_revision_conflict", "creative_store_capacity", "creative_operation_state_changed",
     "invalid_output_limit", "turn_identity_required", "invalid_idempotency_key", "media_file_missing", "video_not_ready",
-    "creative_endpoint_unsupported", "creative_task_unsupported", "trusted_owner_required"})
+    "creative_endpoint_unsupported", "creative_task_unsupported", "trusted_owner_required",
+    "muse_settlement_pending", "muse_admission_unavailable", "muse_settlement_unavailable",
+    "muse_financial_close_pending", "invalid_request_error", "api_error", "authentication_error"})
 
 
 class CloudError(Exception):
-    def __init__(self, code, status=None, unknown=False, muse=None):
+    def __init__(self, code, status=None, unknown=False, muse=None, dispatch_proof=None, billing=None):
         self.code, self.status, self.unknown, self.muse = code, status, unknown, muse
+        self.dispatch_proof = dispatch_proof
+        self.billing = billing
         super().__init__(code)
+
+
+NOT_DISPATCHED_STATUSES = frozenset({400, 401, 403, 404, 409, 413, 415, 422, 429, 503})
+DISPATCHED_ERROR_CODES = frozenset({"creative_operation_reserved", "creative_operation_running",
+    "creative_operation_unknown", "creative_operation_pending", "conversation_operation_pending",
+    "original_image_pending", "operation_in_progress", "operation_dispatch_unknown",
+    "upstream_delivery_unknown", "bound_operation_requires_context", "legacy_operation_conflict",
+    "idempotency_conflict", "billing_task_conflict", "upstream_state_unknown"})
+CREATION_PATHS = frozenset({"/v1/videos", "/v1/images/generations", "/v1/images/edits"})
+
+
+def safe_billing_meta(value):
+    if not isinstance(value, dict):
+        return None
+    state, task = value.get("state"), value.get("request_id")
+    if (state not in ("measurement_pending", "payment_pending", "running", "unknown", "failed", "settlement_unavailable", "close_pending")
+            or not isinstance(task, str) or not re.fullmatch(r"[0-9a-f]{64}", task)):
+        return None
+    return {"state": state, "request_id": task}
+
+
+def error_summary(error):
+    value = {"error": error.code, "http_status": error.status,
+        "delivery_unknown": error.unknown, "automatic_retry": False}
+    billing = safe_billing_meta(error.billing)
+    if billing is not None:
+        value["billing"] = billing
+    proof = error.dispatch_proof
+    if (not error.unknown and isinstance(proof, dict) and proof.get("dispatch_state") == "not_dispatched"
+            and isinstance(proof.get("billing_task_id"), str) and re.fullmatch(r"[0-9a-f]{64}", proof["billing_task_id"])):
+        value.update(dispatch_state="not_dispatched", billing_task_id=proof["billing_task_id"])
+    return value
+
+
+def creation_fingerprint(path, body, binding):
+    if binding:
+        return hashlib.sha256(canonical({"version": 2, "path": path,
+            "body_sha256": hashlib.sha256(body).hexdigest(), **binding})).hexdigest()
+    return hashlib.sha256(path.encode() + b"\x00" + body).hexdigest()
+
+
+def single_response_header(headers, name):
+    # HTTPMessage preserves duplicate physical headers; a generic mapping
+    # cannot prove that duplicates were not collapsed by a custom transport.
+    if not callable(getattr(headers, "get_all", None)):
+        return None
+    values = headers.get_all(name, [])
+    return values[0] if len(values) == 1 and isinstance(values[0], str) else None
+
+
+def unambiguous_json(raw):
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate_json_field")
+            value[key] = item
+        return value
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def safe_dispatch_proof(value, *, origin, scope, path, request_id, binding, input_sha256):
+    if not isinstance(value, dict):
+        return None
+    expected = {"source": "authenticated_http_response", "dispatch_state": "not_dispatched",
+        "origin": origin, "scope_sha256": scope, "path": path,
+        "request_id_sha256": hashlib.sha256(request_id.encode()).hexdigest(),
+        "binding": binding, "input_sha256": input_sha256}
+    if (any(value.get(key) != wanted for key, wanted in expected.items())
+            or type(value.get("http_status")) is not int or value["http_status"] not in NOT_DISPATCHED_STATUSES
+            or not isinstance(value.get("billing_task_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", value["billing_task_id"])):
+        return None
+    return {**expected, "http_status": value["http_status"], "billing_task_id": value["billing_task_id"]}
+
+
+class VerifiedOperationResponse(dict):
+    """A dict with provenance validated from this request's real HTTP response."""
+    def __init__(self, value, resolution):
+        super().__init__(value)
+        self.dispatch_resolution = resolution
+
+
+def safe_operation_resolution(value, *, origin, scope, lookup_path, request_id, binding):
+    if not isinstance(value, dict):
+        return None
+    expected = {"source": "authenticated_operation_lookup", "dispatch_state": "not_dispatched",
+        "http_status": 200, "origin": origin, "scope_sha256": scope, "lookup_path": lookup_path,
+        "request_id_sha256": hashlib.sha256(request_id.encode()).hexdigest(), "binding": binding}
+    if (any(value.get(key) != wanted for key, wanted in expected.items())
+            or type(value.get("http_status")) is not int
+            or not isinstance(value.get("billing_task_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", value["billing_task_id"])):
+        return None
+    return {**expected, "billing_task_id": value["billing_task_id"]}
+
+
+def operation_response_resolution(response, *, method, path, request_id, binding, scope, value):
+    if (method != "GET" or not binding or path != "/v1/muse/conversations/" + binding["conversation_id"] + "/operation"
+            or not isinstance(request_id, str) or not REQUEST_RE.fullmatch(request_id)
+            or response.status != 200 or not callable(getattr(response, "geturl", None))
+            or response.geturl() != BASE_URL + path or not isinstance(value, dict)):
+        return None
+    state = single_response_header(response.headers, "X-Muse-Dispatch-State")
+    task = single_response_header(response.headers, "X-Muse-Billing-Task")
+    if state != "not_dispatched" or not isinstance(task, str) or not re.fullmatch(r"[0-9a-f]{64}", task):
+        return None
+    expected = {"object": "muse.operation", "state": "not_dispatched", "dispatch_state": state,
+        "billing_task_id": task, "conversation_id": binding["conversation_id"], "request_id": request_id}
+    if (any(value.get(key) != wanted for key, wanted in expected.items())
+            or set(value) - (set(expected) | {"billing", "created_at"})
+            or any(key in value for key in ("muse", "id", "turn_id", "pending_turn_id", "resource_id", "result", "data", "error"))
+            or response.headers.get_all("X-Muse-Turn-Id", []) or response.headers.get_all("X-Muse-Turn-State", [])):
+        return None
+    contexts = response.headers.get_all("X-Muse-Conversation-Id", [])
+    if contexts and (len(contexts) != 1 or contexts[0] != binding["conversation_id"]):
+        return None
+    if "billing" in value:
+        billing = safe_billing_meta(value["billing"])
+        if billing is None or billing["state"] != "failed" or billing["request_id"] != task:
+            return None
+    return {"source": "authenticated_operation_lookup", "dispatch_state": state, "billing_task_id": task,
+        "http_status": 200, "origin": BASE_URL, "scope_sha256": scope, "lookup_path": path,
+        "request_id_sha256": hashlib.sha256(request_id.encode()).hexdigest(), "binding": dict(binding)}
+
+
+def response_proves_not_dispatched(error, *, method, path, request_id, body, binding, scope, value, candidate):
+    if (method != "POST" or path not in CREATION_PATHS or error.code not in NOT_DISPATCHED_STATUSES
+            or not isinstance(request_id, str) or not REQUEST_RE.fullmatch(request_id)
+            or error.geturl() != BASE_URL + path or not isinstance(value, dict)
+            or (candidate is not None and (not isinstance(candidate, str) or candidate in DISPATCHED_ERROR_CODES))):
+        return None
+    state = single_response_header(error.headers, "X-Muse-Dispatch-State")
+    task = single_response_header(error.headers, "X-Muse-Billing-Task")
+    if state != "not_dispatched" or not isinstance(task, str) or not re.fullmatch(r"[0-9a-f]{64}", task):
+        return None
+    project_headers = error.headers.get_all("X-Muse-Conversation-Id", [])
+    if (project_headers and (len(project_headers) != 1 or not binding
+            or project_headers[0] != binding["conversation_id"])):
+        return None
+    if error.headers.get_all("X-Muse-Turn-Id", []) or error.headers.get_all("X-Muse-Turn-State", []):
+        return None
+    # A contradictory turn/ACK/pending object cannot be converted into a local
+    # terminal refusal by an otherwise well-formed pair of headers.
+    financial = safe_billing_meta(value.get("billing"))
+    if ("muse" in value or "billing" in value and financial is None
+            or financial is not None and (financial["request_id"] != task or financial["state"] not in ("failed", "close_pending"))
+            or value.get("object") in ("video", "muse.turn")
+            or isinstance(value.get("id"), str) and value["id"].startswith(("mtu-", "video-", "file-"))
+            or any(value.get(key) for key in ("turn_id", "pending_turn_id", "resource_id", "data"))
+            or value.get("state") in ("reserved", "running", "unknown", "queued", "in_progress", "completed")
+            or value.get("status") in ("queued", "in_progress", "completed", "unknown")
+            or ("dispatch_state" in value and value["dispatch_state"] != state)
+            or ("billing_task_id" in value and value["billing_task_id"] != task)
+            or ("binding" in value and value["binding"] != binding)
+            or ("conversation_id" in value and (not binding or value["conversation_id"] != binding["conversation_id"]))
+            or ("request_id" in value and value["request_id"] != request_id)):
+        return None
+    return {"source": "authenticated_http_response", "dispatch_state": state,
+        "billing_task_id": task, "http_status": error.code, "origin": BASE_URL,
+        "scope_sha256": scope, "path": path, "request_id_sha256": hashlib.sha256(request_id.encode()).hexdigest(),
+        "binding": dict(binding) if binding else None,
+        "input_sha256": creation_fingerprint(path, body or b"", binding)}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -613,19 +780,29 @@ class Client:
         except HTTPError as exc:
             code = "http_error"
             meta = None
+            billing = None
+            value = candidate = None
             try:
-                value = json.loads(exc.read(64 * 1024))
+                raw = exc.read(64 * 1024 + 1)
+                if len(raw) > 64 * 1024:
+                    raise ValueError("error_response_too_large")
+                value = unambiguous_json(raw)
                 error = value.get("error")
                 candidate = (error.get("code") or error.get("type")) if isinstance(error, dict) else value.get("code")
                 if candidate in SAFE_CODES:
                     code = candidate
+                if isinstance(value, dict):
+                    billing = safe_billing_meta(value.get("billing"))
                 if isinstance(value, dict) and "muse" in value:
                     meta = safe_muse_meta(value["muse"])
             except (ValueError, OSError, AttributeError, TypeError, CloudError):
                 pass
             finally:
                 exc.close()
-            raise CloudError(code, exc.code, method == "POST", muse=meta) from None
+            proof = response_proves_not_dispatched(exc, method=method, path=path, request_id=request_id,
+                body=body, binding=self._binding, scope=self.scope, value=value, candidate=candidate)
+            raise CloudError(code, exc.code, method == "POST" and proof is None,
+                muse=meta, dispatch_proof=proof, billing=billing) from None
         except (URLError, OSError, http.client.HTTPException):
             raise CloudError("transport_failed", unknown=method == "POST") from None
 
@@ -633,11 +810,15 @@ class Client:
         try:
             with self.open(method, path, body, content_type, request_id) as response:
                 raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise ValueError
-            value = json.loads(raw)
-            if not isinstance(value, dict) or ("error" in value and value.get("object") not in ("video", "muse.turn")):
-                raise ValueError
+                if len(raw) > MAX_RESPONSE:
+                    raise ValueError
+                value = unambiguous_json(raw) if method == "GET" and path.endswith("/operation") else json.loads(raw)
+                if not isinstance(value, dict) or ("error" in value and value.get("object") not in ("video", "muse.turn")):
+                    raise ValueError
+                resolution = operation_response_resolution(response, method=method, path=path,
+                    request_id=request_id, binding=self._binding, scope=self.scope, value=value)
+            if resolution is not None:
+                return VerifiedOperationResponse(value, resolution)
             return value
         except (ValueError, OSError, http.client.HTTPException):
             raise CloudError("invalid_or_incomplete_response", unknown=method == "POST") from None
@@ -673,10 +854,7 @@ class Client:
         folder = self.state_dir / self.scope
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         receipt = folder / (hashlib.sha256(request_id.encode()).hexdigest() + ".json")
-        fingerprint = hashlib.sha256(path.encode() + b"\x00" + body).hexdigest()
-        if self._binding:
-            fingerprint = hashlib.sha256(canonical({"version": 2, "path": path,
-                "body_sha256": hashlib.sha256(body).hexdigest(), **self._binding})).hexdigest()
+        fingerprint = creation_fingerprint(path, body, self._binding)
         record = {"request_id": request_id, "base_url": BASE_URL, "path": path, "scope_sha256": self.scope,
                   "input_sha256": fingerprint, "state": "submission_pending", "created_at": datetime.now(timezone.utc).isoformat()}
         if self._binding:
@@ -696,6 +874,12 @@ class Client:
                 raise CloudError("request_id_conflicts_with_saved_input")
             if previous.get("state") == "acknowledged" and isinstance(previous.get("result"), dict):
                 return previous["result"]
+            if previous.get("state") == "not_dispatched":
+                proof = safe_dispatch_proof(previous.get("dispatch_proof"), origin=BASE_URL, scope=self.scope,
+                    path=path, request_id=request_id, binding=self._binding, input_sha256=fingerprint)
+                if proof is None or previous.get("base_url") != BASE_URL:
+                    raise CloudError("saved_dispatch_proof_invalid_keep_rid", unknown=True)
+                raise CloudError("request_not_dispatched_do_not_resubmit", proof["http_status"], dispatch_proof=proof)
             raise CloudError("request_already_submitted_do_not_resubmit", unknown=True)
         with os.fdopen(fd, "w", encoding="utf-8") as output:
             json.dump(record, output, ensure_ascii=False, indent=2)
@@ -720,9 +904,19 @@ class Client:
                     or ack["muse"]["revision"] != self._binding["expected_revision"] + 1):
                 raise CloudError("creation_conversation_not_confirmed", unknown=True)
         except BaseException as exc:
-            record["state"] = "delivery_unknown_or_rejected"
+            proof = safe_dispatch_proof(getattr(exc, "dispatch_proof", None), origin=BASE_URL,
+                scope=self.scope, path=path, request_id=request_id, binding=self._binding, input_sha256=fingerprint)
+            if proof is not None and isinstance(exc, CloudError) and not exc.unknown and exc.muse is None:
+                record.update(state="not_dispatched", dispatch_proof=proof,
+                    error=exc.code if exc.code in SAFE_CODES else "http_error")
+            else:
+                record["state"] = "delivery_unknown_or_rejected"
+                if isinstance(exc, CloudError) and exc.dispatch_proof is not None:
+                    exc.unknown, exc.dispatch_proof = True, None
             if isinstance(exc, CloudError) and exc.muse and self._binding and exc.muse["conversation_id"] == self._binding["conversation_id"]:
                 record["muse"] = exc.muse
+            if isinstance(exc, CloudError) and exc.billing is not None:
+                record["billing"] = exc.billing
             save()
             raise
         record.update(state="acknowledged", resource_id=ack.get("id"), result=ack)
@@ -901,7 +1095,7 @@ def main(argv=None, *, client=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except CloudError as exc:
-        print(json.dumps({"error": exc.code, "http_status": exc.status, "delivery_unknown": exc.unknown, "automatic_retry": False}), file=sys.stderr)
+        print(json.dumps(error_summary(exc)), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print('{"error":"interrupted_keep_receipt_and_task_id","delivery_unknown":true,"automatic_retry":false}', file=sys.stderr)

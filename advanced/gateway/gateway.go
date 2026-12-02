@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -41,6 +40,10 @@ type gateway struct {
 	creativeBindingID        string
 	creativeWorkspaceID      string
 	standaloneOwnerID        string
+	trustedRelayOwner        bool
+	listenHost               string
+	billingCreationMu        sync.Mutex
+	billingCreations         map[string]bool
 	state, stage, loginError string
 	validationMethod         string
 	identityVerified         bool
@@ -61,7 +64,7 @@ type gateway struct {
 }
 
 func newGateway(ctx context.Context, key string, client chatClient, loginFn loginFunc, proxy string) *gateway {
-	return &gateway{ctx: ctx, key: key, csrf: randomID(), proxy: proxy,
+	return &gateway{ctx: ctx, key: key, csrf: randomID(), proxy: proxy, listenHost: listenAddress,
 		client: client, login: loginFn, resume: login.ResumeSession, state: "authentication_required", sessionStoreState: "unconfigured"}
 }
 
@@ -78,12 +81,23 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+g.csrf+"'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	if !localRequest(r) {
+	if !g.localRequest(r) {
 		writeError(w, http.StatusForbidden, "local_only", "This gateway accepts loopback requests only.")
 		return
 	}
 	if g.standaloneOwner(w, r) {
 		return
+	}
+	if !g.validateBillingTaskHeader(w, r) || g.billingTaskRoute(w, r) {
+		return
+	}
+	if billingCreationRequest(r) {
+		release, ok := g.beginBillingCreation(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		w = &billingAdmissionWriter{ResponseWriter: w, gateway: g, request: r}
 	}
 	if g.creativeRoutes(w, r) {
 		return
@@ -123,17 +137,6 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "Only the documented local setup and Chat Completions endpoints are available.")
 	}
-}
-
-func localRequest(r *http.Request) bool {
-	if r.Host != listenAddress && r.Host != "localhost:18688" {
-		return false
-	}
-	if r.RemoteAddr == "" {
-		return false
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	return err == nil && net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()
 }
 
 func (g *gateway) authorized(r *http.Request) bool {

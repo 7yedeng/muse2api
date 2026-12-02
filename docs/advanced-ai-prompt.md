@@ -13,7 +13,7 @@
 
 项目规则：
 - 对全新的 image/edit，只有能力明确 async_images:true 才在 JSON/multipart 增加 async:true。202 muse.turn 只是接收；保存原 turn 后只 GET，必须真实 result.data 才下载并宣告完成。配套脚本默认等待900秒；其他客户端自行管理等待，中断后也只接续原 turn/operation。缺 data 的 completed 停止核对；没有此能力保留 sync，不声称已启用异步。
-- 升级只影响新任务。旧 RID/unknown 沿用原 delivery_mode、原 body hash 和 canonical receipt；不得补 async、重算旧指纹或再次 POST。gateway_busy 是网关共享并发1，多个 Key/项目/客户端及 chat/媒体共用；429、524、5xx 或外层超时均不触发自动创作重试，先查原任务和在途状态。
+- 升级只影响新任务。旧 RID/unknown 沿用原 delivery_mode、原 body hash 和 canonical receipt；不得补 async、重算旧指纹或再次 POST。gateway_busy 表示所绑定上游账号繁忙；单账号默认并发1，多个 Key/项目/客户端及 chat/媒体共享该账号执行槽；429、524、5xx 或外层超时均不触发自动创作重试，先查原任务和在途状态。
 - 一项连续创作需求对应一条服务器mcv会话，由应用持久保存关联；配套工具用一份 manifest 实现。同Key可有多个项目；独立新需求使用新的项目身份，换AI聊天不自动新建Muse。接续时继续使用原关联。不同客户应使用自己的独立Key，共享Key不构成客户隔离。
 - API Key只负责鉴权；mcv才是项目会话，RID是某一件作品的请求身份。不要自行指定原生Muse SID、owner、上游账号或裸ACK。
 - 当前原生项目仅支持image/edit/video，bound_chat=false。不要为项目chat、工具调用、TTS、seconds/size/seed发试探请求。旧chat/附件理解走原规范，不混入项目会话头。

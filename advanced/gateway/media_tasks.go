@@ -14,20 +14,21 @@ import (
 )
 
 type videoJob struct {
-	ID          string  `json:"id"`
-	Owner       string  `json:"owner_hash"`
-	Model       string  `json:"model"`
-	State       string  `json:"state"`
-	Progress    int     `json:"progress"`
-	CreatedAt   int64   `json:"created_at"`
-	CompletedAt int64   `json:"completed_at,omitempty"`
-	ErrorCode   string  `json:"error_code,omitempty"`
-	OutputFile  string  `json:"output_file,omitempty"`
-	Fingerprint string  `json:"fingerprint"`
-	Idempotency string  `json:"idempotency_hash,omitempty"`
-	Width       int     `json:"width,omitempty"`
-	Height      int     `json:"height,omitempty"`
-	Seconds     float64 `json:"seconds,omitempty"`
+	ID            string  `json:"id"`
+	Owner         string  `json:"owner_hash"`
+	Model         string  `json:"model"`
+	State         string  `json:"state"`
+	Progress      int     `json:"progress"`
+	CreatedAt     int64   `json:"created_at"`
+	CompletedAt   int64   `json:"completed_at,omitempty"`
+	ErrorCode     string  `json:"error_code,omitempty"`
+	OutputFile    string  `json:"output_file,omitempty"`
+	Fingerprint   string  `json:"fingerprint"`
+	Idempotency   string  `json:"idempotency_hash,omitempty"`
+	Width         int     `json:"width,omitempty"`
+	Height        int     `json:"height,omitempty"`
+	Seconds       float64 `json:"seconds,omitempty"`
+	BillingTaskID string  `json:"billing_task_id,omitempty"`
 }
 
 func (ms *mediaService) persistJob(job *videoJob) error {
@@ -51,7 +52,7 @@ func (ms *mediaService) loadJobs() error {
 			return errors.New("video task store is unavailable")
 		}
 		var job videoJob
-		if json.Unmarshal(encoded, &job) != nil || job.ID != id {
+		if json.Unmarshal(encoded, &job) != nil || job.ID != id || !validBillingTask(job.BillingTaskID) {
 			return errors.New("video task metadata is invalid")
 		}
 		changed := false
@@ -65,7 +66,7 @@ func (ms *mediaService) loadJobs() error {
 		}
 		if job.State == "completed" {
 			record := ms.files[job.OutputFile]
-			if record == nil || record.Owner != job.Owner {
+			if record == nil || record.Owner != job.Owner || record.BillingTaskID != job.BillingTaskID {
 				job.State = "unknown"
 				job.ErrorCode = "media_file_missing"
 				job.Progress = 99
@@ -94,6 +95,7 @@ func videoObject(job videoJob) map[string]any {
 		status = "in_progress"
 	}
 	value := map[string]any{"id": job.ID, "object": "video", "model": job.Model, "status": status, "state": job.State, "progress": job.Progress, "created_at": job.CreatedAt}
+	addBillingTask(value, job.BillingTaskID)
 	if job.CompletedAt != 0 {
 		value["completed_at"] = job.CompletedAt
 	}
@@ -112,11 +114,20 @@ func videoObject(job videoJob) map[string]any {
 	return value
 }
 
-func (ms *mediaService) existingJobLocked(owner, key, fingerprint string) (*videoJob, error) {
-	if key == "" {
-		return nil, nil
+func (ms *mediaService) existingJobLocked(owner, key, fingerprint string, billingTasks ...string) (*videoJob, error) {
+	billingTask := ""
+	if len(billingTasks) > 0 {
+		billingTask = billingTasks[0]
 	}
 	id := ms.idempotency[key]
+	if id == "" && billingTask != "" {
+		for _, job := range ms.jobs {
+			if job.Owner == owner && job.BillingTaskID == billingTask {
+				id = job.ID
+				break
+			}
+		}
+	}
 	if id == "" {
 		return nil, nil
 	}
@@ -124,7 +135,7 @@ func (ms *mediaService) existingJobLocked(owner, key, fingerprint string) (*vide
 	if job == nil || job.Owner != owner {
 		return nil, errors.New("video task store is inconsistent")
 	}
-	if job.Fingerprint != fingerprint {
+	if job.Fingerprint != fingerprint || job.BillingTaskID != billingTask {
 		return nil, &mediaInputError{409, "idempotency_conflict"}
 	}
 	copy := *job
@@ -140,7 +151,8 @@ func (ms *mediaService) createVideo(w http.ResponseWriter, r *http.Request) {
 		mediaError(w, err)
 		return
 	}
-	owner, fingerprint := ownerHash(r), mediaFingerprint(input)
+	billingTask := r.Header.Get(billingTaskHeader)
+	owner, fingerprint := ownerHash(r), billingFingerprint(mediaFingerprint(input), billingTask)
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 256 || strings.ContainsAny(key, "\r\n") {
 		mediaError(w, inputError("invalid_idempotency_key"))
@@ -150,7 +162,7 @@ func (ms *mediaService) createVideo(w http.ResponseWriter, r *http.Request) {
 		key = idempotencyHash(owner, key)
 	}
 	ms.mu.Lock()
-	existing, err := ms.existingJobLocked(owner, key, fingerprint)
+	existing, err := ms.existingJobLocked(owner, key, fingerprint, billingTask)
 	ms.mu.Unlock()
 	if err != nil {
 		mediaError(w, err)
@@ -166,7 +178,7 @@ func (ms *mediaService) createVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ms.mu.Lock()
-	existing, err = ms.existingJobLocked(owner, key, fingerprint)
+	existing, err = ms.existingJobLocked(owner, key, fingerprint, billingTask)
 	if err != nil {
 		ms.mu.Unlock()
 		mediaError(w, err)
@@ -190,6 +202,7 @@ func (ms *mediaService) createVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := &videoJob{ID: "video-" + randomID(), Owner: owner, Model: "muse-video", State: "queued", CreatedAt: time.Now().Unix(), Fingerprint: fingerprint, Idempotency: key}
+	job.BillingTaskID = billingTask
 	if err = ms.persistJob(job); err != nil {
 		ms.mu.Unlock()
 		ms.gateway.releaseMedia()
@@ -219,6 +232,7 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 		return
 	}
 	owner := job.Owner
+	billingTask := job.BillingTaskID
 	ms.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ms.gateway.ctx, 12*time.Minute)
 	defer cancel()
@@ -261,7 +275,7 @@ func (ms *mediaService) runVideo(id string, account *muse.Account, input mediaIn
 		if !strings.HasPrefix(output.Mime, "video/") {
 			continue
 		}
-		record, err = ms.registerOutput(owner, output)
+		record, err = ms.registerOutput(owner, output, billingTask)
 		if err == nil {
 			break
 		}
@@ -305,6 +319,9 @@ func (ms *mediaService) videoResource(w http.ResponseWriter, r *http.Request) {
 	}
 	copy := *job
 	ms.mu.Unlock()
+	if !billingTaskMatches(w, r, copy.BillingTaskID) {
+		return
+	}
 	if len(parts) == 1 {
 		writeJSON(w, 200, videoObject(copy))
 		return

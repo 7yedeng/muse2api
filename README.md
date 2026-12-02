@@ -100,6 +100,7 @@ python scripts/run.py
 - [API、配置与请求示例](docs/api.md)
 - [服务器、Docker、TLS 与持久化](docs/server-deployment.md)
 - [Sub2API / New API 接入与验收矩阵](docs/relay-integration.md)
+- [独立账号池与原项目固定路由](advanced/router/README.md)
 - [重新登录、备份和回退](docs/recovery.md)
 - [输入输出与能力证据](docs/capabilities.md)
 - [Skill 安装与使用](docs/skills.md)
@@ -109,4 +110,4 @@ python scripts/run.py
 
 贡献者通过 Fork、工作分支和 Pull Request 提交修改，由维护者审核后合并。规则、离线检查和敏感文件要求见 [CONTRIBUTING.md](CONTRIBUTING.md)，默认代码所有者见 [CODEOWNERS](.github/CODEOWNERS)。普通贡献者的合并需要有效审批与通过的检查；GitHub 仓库保护设置负责实际执行。所有者保留管理员维护权限，不将其作为 AI 或协作者擅自绕过审核的授权。
 
-高级模式的[图片异步增量](docs/advanced-protocol.md#9-图片异步接收与原任务查询)需实际能力 async_images:true：新项目图片/改图先202接收，再GET原turn至真实data，配套客户端默认等待900秒。旧同步图片和旧unknown保留原模式，不补async或自动重发；多个Key/项目/客户端共享网关并发1。源码与客户端离线验证不代表你的服务器已部署或账号真实生成成功。
+高级模式的[图片异步增量](docs/advanced-protocol.md#9-图片异步接收与原任务查询)需实际能力 async_images:true：native 项目中的全新图片/改图操作先202接收，再GET原turn至真实data，配套客户端默认等待900秒。旧同步图片和旧unknown保留原模式，不补async或自动重发；单账号的多个Key/项目/客户端共享其执行槽1，独立账号池另按固定项目路由接线。源码与客户端离线验证不代表你的服务器已部署或账号真实生成成功。

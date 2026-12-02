@@ -3534,7 +3534,19 @@
  			if len(res.media) == 0 && mediaTextOnlySettled(cur, done, inProgress, historyInProgress, turnCompleted, time.Since(quietSince)) {
  				return res, nil
  			}
-@@ -651,6 +840,10 @@
+@@ -644,13 +833,21 @@
+ 				if key != mediaSig {
+ 					mediaSig, mediaStableAt = key, time.Now()
+ 				}
+-				if textSettled || time.Since(mediaStableAt) > mediaSettle {
++				// An existing artifact can be a preview or the first of several
++				// outputs. Active tools/assistants keep ownership of this turn,
++				// and presentations may trail their completion by a few events.
++				if !inProgress && !historyInProgress && time.Since(quietSince) >= textSettle &&
++					(textSettled || time.Since(mediaStableAt) > mediaSettle) {
+ 					return res, nil
+ 				}
+ 			}
  		}
  		waitPoll(ctx, pollDelay(time.Since(lastActivity), sig), polledAt, sig)
  	}
@@ -3545,7 +3557,7 @@
  }
  
  // Text silence is not a terminal signal for media generation. In particular,
-@@ -660,12 +853,11 @@
+@@ -660,12 +857,11 @@
  	if text == "" || !done || assistantActive || historyActive || quietFor < textSettle {
  		return false
  	}
@@ -3563,7 +3575,7 @@
  }
  
  // Inspect explicit lifecycle fields rather than guessing tool names or URLs.
-@@ -687,7 +879,7 @@
+@@ -687,7 +883,7 @@
  			// A final root answer can close older tool activity even when
  			// history retains a stale pending entry and has no turn.completed.
  			// A completed progress message or a subagent reply cannot do so.
@@ -3572,7 +3584,7 @@
  				str(ev, "reply_to_message_id") == "" && str(p, "reply_to_message_id") == "" {
  				clear(active)
  			}
-@@ -719,6 +911,12 @@
+@@ -719,6 +915,12 @@
  
  func mediaLifecycle(payload map[string]any) (active, completed bool) {
  	md, _ := payload["metadata"].(map[string]any)
@@ -3585,7 +3597,7 @@
  	if streaming, _ := md["streaming"].(bool); streaming {
  		return true, false
  	}
-@@ -758,24 +956,13 @@
+@@ -758,24 +960,13 @@
  )
  
  func assistantFinished(p map[string]any) bool {
@@ -3614,7 +3626,7 @@
  }
  
  // summarizeEvents describes event structure without message contents.
-@@ -1158,6 +1345,11 @@
+@@ -1158,6 +1349,11 @@
  		}
  	}
  	if strings.HasPrefix(m.URL, "http") {
@@ -3626,7 +3638,7 @@
  		if err := reset(); err != nil {
  			return "", 0, err
  		}
-@@ -1166,8 +1358,6 @@
+@@ -1166,8 +1362,6 @@
  			return "", 0, err
  		}
  		req.Header.Set("User-Agent", DefaultUA)
@@ -3635,7 +3647,7 @@
  		resp, err := client.Do(req)
  		if err == nil {
  			defer resp.Body.Close()
-@@ -1267,6 +1457,9 @@
+@@ -1267,6 +1461,9 @@
  // ---------------------------------------------------------------- Backend
  
  func (e *ProtoEngine) Chat(ctx context.Context, acc *Account, prompt string, refs []RefImage, onDelta func(string)) (*ChatResult, error) {
@@ -3645,7 +3657,7 @@
  	if err := validateRequest(prompt, refs); err != nil {
  		return nil, err
  	}
-@@ -1297,6 +1490,9 @@
+@@ -1297,6 +1494,9 @@
  }
  
  func (e *ProtoEngine) Generate(ctx context.Context, acc *Account, r GenRequest) ([]Media, error) {
@@ -3655,7 +3667,7 @@
  	if err := validateRequest(r.Prompt, r.Refs); err != nil {
  		return nil, err
  	}
-@@ -1334,7 +1530,10 @@
+@@ -1334,7 +1534,10 @@
  		if turn.text == "" {
  			return nil, &NoRetry{Err: errf(KindTransient, "等待生成超时，未出现新的%s", kindName(r.Kind))}
  		}
@@ -3687,6 +3699,102 @@
  		{"new tool after final answer", "I cannot generate that video", "completed", false, true, true},
  		{"completed progress message", "Generating video", "completed", false, false, true},
  		{"incomplete refusal", "I cannot generate that video", "in_progress", false, false, true},
+@@ -169,6 +169,11 @@
+ 				}
+ 				if n >= 6 && !wantTimeout {
+ 					events = append(events, completionToolEvent("render", "completed"))
++					if final == "empty_assistant_video" {
++						// The empty streaming root must finish too; a tool result
++						// alone no longer promotes an active assistant to final.
++						events = append(events, map[string]any{"event_name": "message.assistant", "payload": map[string]any{"text": "", "status": "completed"}})
++					}
+ 					if wantVideo {
+ 						events = append(events, map[string]any{"event_name": "delta.presentation", "payload": map[string]any{"kind": "video", "videos": []any{map[string]any{"path": "sandbox://workspace/out/late.mp4", "mime": "video/mp4"}}}})
+ 					}
+@@ -213,3 +218,83 @@
+ 		})
+ 	}
+ }
++
++func TestFollowMediaExistingArtifactWaitsForLifecycleAndLateOutputs(t *testing.T) {
++	for _, tc := range []struct {
++		name, kind                           string
++		tool, streaming, emptyText, deadline bool
++	}{
++		{name: "image preview while tool running", kind: "image", tool: true},
++		{name: "first video while tool running", kind: "video", tool: true},
++		{name: "video while assistant streaming", kind: "video", streaming: true},
++		{name: "silent active tool exceeds media settle", kind: "video", tool: true, emptyText: true},
++		{name: "active tool reaches deadline", kind: "video", tool: true, deadline: true},
++		{name: "active assistant reaches deadline", kind: "image", streaming: true, deadline: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			site, gateway := fakemuse.NewWithGateway()
++			defer site.Close()
++			var polls atomic.Int32
++			ext, mime := ".mp4", "video/mp4"
++			if tc.kind == "image" {
++				ext, mime = ".png", "image/png"
++			}
++			presentation := func(names ...string) map[string]any {
++				items := []any{}
++				for _, name := range names {
++					items = append(items, map[string]any{"path": "sandbox://workspace/out/" + name + ext, "mime": mime})
++				}
++				return map[string]any{"event_name": "delta.presentation", "payload": map[string]any{tc.kind + "s": items}}
++			}
++			gateway.HistoryResponse = func(string) ([]byte, bool) {
++				n := polls.Add(1)
++				text := "The first artifact is ready."
++				if tc.emptyText {
++					text = ""
++				}
++				assistant := map[string]any{"text": text, "status": "completed"}
++				if tc.streaming && (n < 6 || tc.deadline) {
++					assistant["metadata"] = map[string]any{"streaming": true}
++				}
++				events := []map[string]any{{"event_name": "message.user", "message_id": "anchor", "text": "create media"}, {"event_name": "message.assistant", "payload": assistant}, presentation("preview")}
++				if tc.tool {
++					events = append(events, completionToolEvent("render", "running"))
++					if n >= 6 && !tc.deadline {
++						events = append(events, completionToolEvent("render", "completed"))
++					}
++				}
++				// Presentations can trail tool completion. Wait for quiet history
++				// rather than accepting a stale completed text with the preview.
++				if n >= 8 && !tc.deadline {
++					events = append(events, presentation("final", "additional"))
++				}
++				return fixedHistory(events), true
++			}
++			e, account := newTestProto(t, site.URL, "ws"+strings.TrimPrefix(site.URL, "http")+"/v1/noise")
++			setup, stopSetup := context.WithTimeout(context.Background(), 2*time.Second)
++			defer stopSetup()
++			lease, err := e.acquire(setup, account)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer e.release(account.ID, lease)
++			oldText, oldMedia, oldPoll := textSettle, mediaSettle, pollInterval
++			textSettle, mediaSettle, pollInterval = 30*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond
++			defer func() { textSettle, mediaSettle, pollInterval = oldText, oldMedia, oldPoll }()
++			budget := time.Second
++			if tc.deadline {
++				budget = 100 * time.Millisecond
++			}
++			ctx, cancel := context.WithTimeout(context.Background(), budget)
++			defer cancel()
++			result, err := e.followThread(ctx, lease.conn, "artifact-lifecycle", "anchor", "create media", tc.kind, nil, nil, nil)
++			if tc.deadline {
++				if result != nil || err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
++					t.Fatalf("active turn with a preview completed early: result=%+v err=%v", result, err)
++				}
++			} else if err != nil || result == nil || len(result.media) != 3 || result.media[1].Path != "workspace/out/final"+ext || result.media[2].Path != "workspace/out/additional"+ext || polls.Load() < 8 {
++				t.Fatalf("late matching artifacts lost: result=%+v err=%v polls=%d", result, err, polls.Load())
++			}
++		})
++	}
++}
 --- a/muse/proto_e2e_test.go
 +++ b/muse/proto_e2e_test.go
 @@ -15,6 +15,7 @@

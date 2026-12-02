@@ -49,6 +49,7 @@ type creativeTurn struct {
 	Conversation    string        `json:"conversation_id"`
 	UpstreamBinding string        `json:"upstream_binding"`
 	Fingerprint     string        `json:"fingerprint"`
+	BillingTaskID   string        `json:"billing_task_id,omitempty"`
 	Endpoint        string        `json:"endpoint"`
 	Kind            string        `json:"kind"`
 	RequestedN      int           `json:"output_limit"`
@@ -166,7 +167,7 @@ func validateCreativeState(state creativeState) error {
 			return invalid()
 		}
 		c := state.Conversations[t.Conversation]
-		if t.ID != id || !turnPattern.MatchString(id) || c == nil || c.Owner != t.Owner || c.UpstreamBinding != t.UpstreamBinding || t.Fingerprint == "" || t.Revision <= 0 || t.Revision > c.Revision || t.CreatedAt <= 0 || t.Progress < 0 || t.Progress > 100 || len(t.References) > 4 || (t.MessageID != "" && !creativeMessageID(t.MessageID)) || (t.PreviousMessage != "" && !creativeMessageID(t.PreviousMessage)) {
+		if t.ID != id || !turnPattern.MatchString(id) || c == nil || c.Owner != t.Owner || c.UpstreamBinding != t.UpstreamBinding || t.Fingerprint == "" || !validBillingTask(t.BillingTaskID) || t.Revision <= 0 || t.Revision > c.Revision || t.CreatedAt <= 0 || t.Progress < 0 || t.Progress > 100 || len(t.References) > 4 || (t.MessageID != "" && !creativeMessageID(t.MessageID)) || (t.PreviousMessage != "" && !creativeMessageID(t.PreviousMessage)) {
 			return invalid()
 		}
 		if t.RequestedN == 0 {
@@ -472,7 +473,14 @@ func (s *creativeStore) reserve(owner, cid, binding, key, fp, endpoint, kind str
 	return s.reserveWithAsync(owner, cid, binding, key, fp, endpoint, kind, expected, refs, requestedN, false)
 }
 
-func (s *creativeStore) reserveWithAsync(owner, cid, binding, key, fp, endpoint, kind string, expected int64, refs []creativeRef, requestedN int, async bool) (*creativeTurn, error) {
+func (s *creativeStore) reserveWithAsync(owner, cid, binding, key, fp, endpoint, kind string, expected int64, refs []creativeRef, requestedN int, async bool, billingTasks ...string) (*creativeTurn, error) {
+	billingTask := ""
+	if len(billingTasks) > 0 {
+		billingTask = billingTasks[0]
+	}
+	if len(billingTasks) > 1 || !validBillingTask(billingTask) {
+		return nil, inputError("invalid_billing_task")
+	}
 	if requestedN < 1 || requestedN > 4 || kind == "video" && requestedN != 1 {
 		return nil, &mediaInputError{400, "invalid_output_limit"}
 	}
@@ -487,7 +495,7 @@ func (s *creativeStore) reserveWithAsync(owner, cid, binding, key, fp, endpoint,
 				return &mediaInputError{409, "idempotency_conflict"}
 			}
 			t := state.Turns[old.Resource]
-			if t == nil || t.Owner != owner {
+			if t == nil || t.Owner != owner || t.BillingTaskID != billingTask {
 				return &mediaInputError{409, "idempotency_conflict"}
 			}
 			copy := *t
@@ -511,7 +519,7 @@ func (s *creativeStore) reserveWithAsync(owner, cid, binding, key, fp, endpoint,
 			return &mediaInputError{429, "creative_store_capacity"}
 		}
 		c.Revision++
-		t := &creativeTurn{ID: "mtu-" + randomID(), Owner: owner, Conversation: cid, UpstreamBinding: binding, Fingerprint: fp, Endpoint: endpoint, Kind: kind, RequestedN: requestedN, Async: async, State: "reserved", Revision: c.Revision, PreviousMessage: c.LastMessage, References: refs, CreatedAt: time.Now().Unix()}
+		t := &creativeTurn{ID: "mtu-" + randomID(), Owner: owner, Conversation: cid, UpstreamBinding: binding, Fingerprint: fp, BillingTaskID: billingTask, Endpoint: endpoint, Kind: kind, RequestedN: requestedN, Async: async, State: "reserved", Revision: c.Revision, PreviousMessage: c.LastMessage, References: refs, CreatedAt: time.Now().Unix()}
 		if kind == "video" {
 			t.TaskID = "video-" + randomID()
 		}

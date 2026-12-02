@@ -92,8 +92,8 @@ stream=false 返回 Chat Completions JSON；true 使用缓冲 SSE：可能先出
 | POST | `/v1/files` | multipart 文件上传 |
 | GET | `/v1/files/{id}` | 原文件元信息 |
 | GET | `/v1/files/{id}/content` | 原文件鉴权下载 |
-| POST | `/v1/images/generations` | 同步图片生成 |
-| POST | `/v1/images/edits` | 指定图片参考编辑 |
+| POST | `/v1/images/generations` | 图片生成；native 项目且 async_images=true 时可异步接收 |
+| POST | `/v1/images/edits` | 指定图片参考编辑；同样支持能力握手后的 native 异步 |
 | POST | `/v1/videos` | 异步视频任务 |
 | GET | `/v1/videos/{id}` | 原视频任务状态 |
 | GET | `/v1/videos/{id}/content` | 原完成视频下载 |
@@ -102,4 +102,4 @@ stream=false 返回 Chat Completions JSON；true 使用缓冲 SSE：可能先出
 
 本地脚本支持 `file meta <ID>`、`file download <ID> --output <路径>` 和 `video status/wait/download`。完整下载检查与 SHA 防覆盖属于传输验收；容器通过不等于音视频完整解码或语义质量通过。报障提供时间、端点、原 RID／资源 ID、HTTP 状态和固定错误码，禁止发送 Key、Cookie、Authorization 或原始凭据文件。
 
-图片异步是高级原生项目的可选增量：实际能力 async_images:true 时，全新 image/edit 请求体可加 async:true（JSON布尔值/multipart文本true），接收202后只GET原turn至result.data再下载。上表默认同步合同不自动升级legacy图片；旧unknown不补发，视频不使用该字段。完整流程见 [项目协议](advanced-protocol.md)。
+图片异步是高级原生项目的可选增量：实际能力 async_images:true 时，同一 native 项目中的全新 image/edit 操作可加 async:true（JSON布尔值/multipart文本true），接收202后只GET原turn至result.data再下载，无需为每张图片另建项目。legacy 图片仍使用其原合同；旧unknown不补发，视频不使用该字段。完整流程见 [项目协议](advanced-protocol.md)。

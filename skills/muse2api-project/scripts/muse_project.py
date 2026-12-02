@@ -189,7 +189,7 @@ class Project:
         return {"manifest": str(self.path), "project_id": self.data["project_id"],
             "branch_id": self.data["branch_id"], "conversation": self.data["conversation"],
             "operations": [{key: op[key] for key in
-                ("request_id", "kind", "delivery_mode", "state", "turn_id", "video_id", "result", "outputs", "error")
+                ("request_id", "kind", "delivery_mode", "state", "turn_id", "video_id", "result", "outputs", "error", "dispatch_state", "billing_task_id", "billing", "resolution")
                 if key in op} for op in self.data["operations"].values()]}
 
     def receipt(self, op):
@@ -217,6 +217,43 @@ class Project:
             atomic_json(target, record, exclusive=True)
         except FileExistsError:
             self.receipt(op)
+
+    def not_dispatched_receipt(self, op, receipt):
+        if ("resolution" in op or receipt and receipt.get("state") == "not_dispatched") and op["binding"]["conversation_id"] != self.data["conversation"].get("id"):
+            raise cloud.CloudError("project_dispatch_proof_mismatch_keep_rid", unknown=True)
+        if "resolution" in op:
+            resolution = op["resolution"]
+            path = "/v1/muse/conversations/" + op["binding"]["conversation_id"] + "/operation"
+            proof = cloud.safe_operation_resolution(resolution.get("proof") if isinstance(resolution, dict) else None,
+                origin=cloud.BASE_URL, scope=self.client.scope, lookup_path=path,
+                request_id=op["request_id"], binding=op["binding"])
+            receipt_path = self.client.state_dir / self.client.scope / (digest(op["request_id"].encode()) + ".json")
+            if (proof is None or not receipt or receipt.get("state") not in ("submission_pending", "delivery_unknown_or_rejected")
+                    or resolution.get("state") != "not_dispatched" or resolution.get("input_sha256") != op["input_sha256"]
+                    or resolution.get("canonical_receipt_sha256") != digest(receipt_path.read_bytes())
+                    or (op.get("billing_task_id") is not None and op["billing_task_id"] != proof["billing_task_id"])
+                    or (isinstance(receipt.get("billing"), dict) and receipt["billing"].get("request_id") is not None
+                        and receipt["billing"]["request_id"] != proof["billing_task_id"])
+                    or any(key in op for key in ("turn_id", "video_id", "result"))
+                    or any(key in receipt for key in ("muse", "resource_id", "result"))):
+                raise cloud.CloudError("project_lookup_resolution_mismatch_keep_rid", unknown=True)
+            return proof
+        if not receipt or receipt.get("state") != "not_dispatched":
+            return None
+        proof = cloud.safe_dispatch_proof(receipt.get("dispatch_proof"), origin=cloud.BASE_URL,
+            scope=self.client.scope, path=op["path"], request_id=op["request_id"],
+            binding=op["binding"], input_sha256=op["input_sha256"])
+        if (proof is None or receipt.get("base_url") != cloud.BASE_URL
+                or receipt.get("request_id") != op["request_id"] or receipt.get("path") != op["path"]
+                or any(key in op for key in ("turn_id", "video_id", "result"))
+                or any(key in receipt for key in ("muse", "resource_id", "result"))):
+            raise cloud.CloudError("project_dispatch_proof_mismatch_keep_rid", unknown=True)
+        return proof
+
+    def accept_not_dispatched(self, op, proof):
+        op.update(state="not_dispatched", dispatch_state="not_dispatched",
+            billing_task_id=proof["billing_task_id"])
+        self.save()
 
     def accept(self, op, result):
         ack = cloud.safe_ack(op["path"], result)
@@ -333,6 +370,9 @@ class Project:
             if previous["intent_sha256"] != intent_sha or previous["kind"] != kind:
                 raise cloud.CloudError("project_request_id_input_changed")
             return self.resume(request_id=rid, output_dir=getattr(args, "output_dir", None), check_capabilities=False)
+        for old in self.data["operations"].values():
+            if old.get("state") == "not_dispatched" and self.not_dispatched_receipt(old, self.receipt(old)) is None:
+                raise cloud.CloudError("project_dispatch_proof_unavailable_keep_rid", unknown=True)
         if any(op.get("state") in BLOCKING for op in self.data["operations"].values()):
             raise cloud.CloudError("project_has_unresolved_operation_do_not_create")
         conv = self.data["conversation"]
@@ -360,6 +400,12 @@ class Project:
                 op["error"] = exc.code
                 if exc.muse and exc.muse["conversation_id"] == conv["id"]:
                     op["turn_id"] = exc.muse["turn_id"]
+                if exc.billing is not None:
+                    op["billing"] = exc.billing
+                if exc.dispatch_proof is not None:
+                    proof = self.not_dispatched_receipt(op, self.receipt(op))
+                    if proof is not None:
+                        op.update(state="not_dispatched", dispatch_state="not_dispatched", billing_task_id=proof["billing_task_id"])
             self.save()
             raise
         if op["state"] == "completed":
@@ -384,8 +430,6 @@ class Project:
 
     def resume(self, request_id=None, *, recover=False, wait=False, timeout=900, output_dir=None, check_capabilities=True):
         self.load()
-        if check_capabilities:
-            self.capabilities()
         if request_id:
             op = self.data["operations"].get(request_id)
             if not op:
@@ -395,10 +439,19 @@ class Project:
             if len(pending) != 1:
                 raise cloud.CloudError("select_exact_project_request_id")
             op = pending[0]
+        receipt = self.receipt(op)
+        proof = self.not_dispatched_receipt(op, receipt)
+        if proof is not None:
+            if op.get("state") != "not_dispatched":
+                self.accept_not_dispatched(op, proof)
+            return self.summary()
+        if op.get("state") == "not_dispatched":
+            raise cloud.CloudError("project_dispatch_proof_unavailable_keep_rid", unknown=True)
+        if check_capabilities:
+            self.capabilities()
         if output_dir is not None:
             op["output_dir"] = str(Path(output_dir).expanduser().resolve())
             self.save()
-        receipt = self.receipt(op)
         if receipt and receipt.get("state") == "acknowledged":
             self.accept(op, receipt["result"])
         elif receipt and isinstance(receipt.get("muse"), dict):
@@ -407,14 +460,28 @@ class Project:
                 op["turn_id"] = meta["turn_id"]
         if not op.get("turn_id"):
             try:
-                found = self.client.request("GET", "/v1/muse/conversations/" + self.data["conversation"]["id"]
+                found = self.client.with_options(**op["binding"]).request("GET", "/v1/muse/conversations/" + self.data["conversation"]["id"]
                     + "/operation", request_id=op["request_id"])
             except cloud.CloudError as exc:
                 if exc.status != 404:
+                    exc.unknown = True
                     raise
                 op["state"] = "needs_reconciliation"
                 self.save()
                 raise cloud.CloudError("operation_delivery_unknown_keep_rid", unknown=True) from None
+            resolution = getattr(found, "dispatch_resolution", None)
+            if resolution is not None:
+                path = "/v1/muse/conversations/" + op["binding"]["conversation_id"] + "/operation"
+                proof = cloud.safe_operation_resolution(resolution, origin=cloud.BASE_URL, scope=self.client.scope,
+                    lookup_path=path, request_id=op["request_id"], binding=op["binding"])
+                if proof is None or not receipt:
+                    raise cloud.CloudError("project_lookup_resolution_mismatch_keep_rid", unknown=True)
+                receipt_path = self.client.state_dir / self.client.scope / (digest(op["request_id"].encode()) + ".json")
+                op["resolution"] = {"state": "not_dispatched", "input_sha256": op["input_sha256"],
+                    "canonical_receipt_sha256": digest(receipt_path.read_bytes()), "proof": proof}
+                self.not_dispatched_receipt(op, receipt)
+                self.accept_not_dispatched(op, proof)
+                return self.summary()
             candidate = found.get("muse", found)
             candidate_id = candidate.get("turn_id") or found.get("id")
             if not TID.fullmatch(str(candidate_id or "")) or candidate.get("conversation_id") != self.data["conversation"]["id"]:
@@ -570,8 +637,7 @@ def main(argv=None, *, client=None):
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except cloud.CloudError as exc:
-        print(json.dumps({"error": exc.code, "http_status": exc.status, "delivery_unknown": exc.unknown,
-            "automatic_retry": False}), file=sys.stderr)
+        print(json.dumps(cloud.error_summary(exc)), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print('{"error":"interrupted_keep_project_and_receipt","delivery_unknown":true,"automatic_retry":false}', file=sys.stderr)

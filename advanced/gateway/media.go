@@ -28,25 +28,30 @@ type mediaService struct {
 	gateway                            *gateway
 	generator                          generateClient
 	root, mediaDir, filesDir, tasksDir string
+	imageTasksDir                      string
+	billingReceiptsDir                 string
 	mu                                 sync.Mutex
 	files                              map[string]*storedMediaFile
 	jobs                               map[string]*videoJob
 	idempotency                        map[string]string
+	imageJobs                          map[string]*imageJob
+	billingRejections                  map[string]*billingRejection
 	fetchImage                         func(context.Context, string) ([]byte, string, error)
 }
 type storedMediaFile struct {
-	ID        string  `json:"id"`
-	Owner     string  `json:"owner_hash"`
-	Filename  string  `json:"filename"`
-	DiskName  string  `json:"disk_name"`
-	Generated bool    `json:"generated"`
-	Mime      string  `json:"mime_type"`
-	Bytes     int64   `json:"bytes"`
-	Purpose   string  `json:"purpose"`
-	CreatedAt int64   `json:"created_at"`
-	Width     int     `json:"width,omitempty"`
-	Height    int     `json:"height,omitempty"`
-	Seconds   float64 `json:"seconds,omitempty"`
+	ID            string  `json:"id"`
+	Owner         string  `json:"owner_hash"`
+	Filename      string  `json:"filename"`
+	DiskName      string  `json:"disk_name"`
+	Generated     bool    `json:"generated"`
+	Mime          string  `json:"mime_type"`
+	Bytes         int64   `json:"bytes"`
+	Purpose       string  `json:"purpose"`
+	CreatedAt     int64   `json:"created_at"`
+	Width         int     `json:"width,omitempty"`
+	Height        int     `json:"height,omitempty"`
+	Seconds       float64 `json:"seconds,omitempty"`
+	BillingTaskID string  `json:"billing_task_id,omitempty"`
 }
 
 var fileIDPattern = regexp.MustCompile(`^file-[0-9a-f]{48}$`)
@@ -62,7 +67,9 @@ func (g *gateway) enableMedia(root string) error {
 		return err
 	}
 	service := &mediaService{gateway: g, generator: generator, root: absolute, mediaDir: filepath.Join(absolute, "media"), filesDir: filepath.Join(absolute, "uploads"), tasksDir: filepath.Join(absolute, "video-tasks"), files: map[string]*storedMediaFile{}, jobs: map[string]*videoJob{}, idempotency: map[string]string{}, fetchImage: fetchPublicImage}
-	for _, dir := range []string{service.mediaDir, service.filesDir, service.tasksDir} {
+	service.imageTasksDir, service.imageJobs = filepath.Join(absolute, "image-tasks"), map[string]*imageJob{}
+	service.billingReceiptsDir, service.billingRejections = filepath.Join(absolute, "billing-rejections"), map[string]*billingRejection{}
+	for _, dir := range []string{service.mediaDir, service.filesDir, service.tasksDir, service.imageTasksDir, service.billingReceiptsDir} {
 		if os.MkdirAll(dir, 0700) != nil {
 			return errors.New("media data directory is unavailable")
 		}
@@ -71,6 +78,12 @@ func (g *gateway) enableMedia(root string) error {
 		return err
 	}
 	if err = service.loadJobs(); err != nil {
+		return err
+	}
+	if err = service.loadImageJobs(); err != nil {
+		return err
+	}
+	if err = service.loadBillingRejections(); err != nil {
 		return err
 	}
 	g.media = service
@@ -122,7 +135,7 @@ func (ms *mediaService) loadFiles() error {
 			return errors.New("media index is unavailable")
 		}
 		var record storedMediaFile
-		if json.Unmarshal(encoded, &record) != nil || record.ID != id || !safeDiskName(record.DiskName) {
+		if json.Unmarshal(encoded, &record) != nil || record.ID != id || !safeDiskName(record.DiskName) || !validBillingTask(record.BillingTaskID) {
 			return errors.New("media index is invalid")
 		}
 		ms.files[id] = &record
@@ -161,6 +174,7 @@ func (ms *mediaService) getFile(id, owner string) *storedMediaFile {
 func fileObject(record *storedMediaFile) map[string]any {
 	value := map[string]any{"id": record.ID, "object": "file", "bytes": record.Bytes, "filename": record.Filename, "purpose": record.Purpose, "mime_type": record.Mime, "created_at": record.CreatedAt}
 	addMediaMetadata(value, record.Width, record.Height, record.Seconds)
+	addBillingTask(value, record.BillingTaskID)
 	return value
 }
 
@@ -209,7 +223,14 @@ func (ms *mediaService) saveUpload(owner, name, purpose string, data []byte, med
 	return record, nil
 }
 
-func (ms *mediaService) registerOutput(owner string, output muse.Media) (*storedMediaFile, error) {
+func (ms *mediaService) registerOutput(owner string, output muse.Media, billingTasks ...string) (*storedMediaFile, error) {
+	billingTask := ""
+	if len(billingTasks) > 0 {
+		billingTask = billingTasks[0]
+	}
+	if len(billingTasks) > 1 || !validBillingTask(billingTask) {
+		return nil, inputError("invalid_billing_task")
+	}
 	if !safeDiskName(output.Filename) {
 		return nil, errors.New("media output is unavailable")
 	}
@@ -224,16 +245,23 @@ func (ms *mediaService) registerOutput(owner string, output muse.Media) (*stored
 	}
 	header := make([]byte, 512)
 	count, _ := file.Read(header)
-	file.Close()
 	actual := http.DetectContentType(header[:count])
 	if (strings.HasPrefix(output.Mime, "video/") && !strings.HasPrefix(actual, "video/")) || (strings.HasPrefix(output.Mime, "image/") && !strings.HasPrefix(actual, "image/")) {
+		file.Close()
 		return nil, errors.New("media output type is invalid")
 	}
 	record := &storedMediaFile{ID: "file-" + randomID(), Owner: owner, Filename: output.Filename, DiskName: output.Filename, Generated: true, Mime: actual, Bytes: info.Size(), Purpose: "generated", CreatedAt: time.Now().Unix()}
+	record.BillingTaskID = billingTask
 	record.Width, record.Height = max(output.Width, 0), max(output.Height, 0)
 	if output.Seconds > 0 && !math.IsInf(output.Seconds, 0) {
 		record.Seconds = output.Seconds
 	}
+	if actual == "video/mp4" {
+		// The stored file is authoritative. Never retain a supplied duration
+		// when MP4 track metadata is absent, incomplete or fragmented.
+		record.Width, record.Height, record.Seconds = mp4VideoMetadata(file, info.Size())
+	}
+	file.Close()
 	if atomicMediaJSON(filepath.Join(ms.filesDir, record.ID+".json"), record) != nil {
 		return nil, errors.New("media storage failed")
 	}
@@ -402,6 +430,9 @@ func (ms *mediaService) fileResource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "not_found", "File not found.")
 		return
 	}
+	if !billingTaskMatches(w, r, record.BillingTaskID) {
+		return
+	}
 	if len(parts) == 1 {
 		writeJSON(w, 200, fileObject(record))
 		return
@@ -426,6 +457,9 @@ func (ms *mediaService) serveFile(w http.ResponseWriter, r *http.Request, record
 		return
 	}
 	w.Header().Set("Content-Type", record.Mime)
+	if record.BillingTaskID != "" {
+		w.Header().Set(billingTaskHeader, record.BillingTaskID)
+	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": record.Filename}))
 	http.ServeContent(w, r, record.Filename, info.ModTime(), file)
 }
@@ -485,25 +519,69 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "bound_operation_requires_context", "Query the original creative turn; no generation was submitted.")
 		return
 	}
+	if key := r.Header.Get("Idempotency-Key"); key != "" && r.Header.Get(billingTaskHeader) == "" {
+		ms.mu.Lock()
+		associated := false
+		for _, job := range ms.imageJobs {
+			associated = associated || job.Owner == owner && job.Idempotency == idempotencyHash(owner, key)
+		}
+		ms.mu.Unlock()
+		if associated {
+			writeError(w, 409, "billing_task_conflict", "The original image operation has a billing association.")
+			return
+		}
+	}
+	var billingJob *imageJob
+	if billingTask := r.Header.Get(billingTaskHeader); billingTask != "" {
+		var fresh bool
+		billingJob, fresh, err = ms.beginImageJob(owner, billingTask, billingFingerprint(r.URL.Path+"\x00"+mediaFingerprint(input), billingTask), r.Header.Get("Idempotency-Key"))
+		if err != nil {
+			mediaError(w, err)
+			return
+		}
+		if !fresh {
+			if billingJob.State != "completed" {
+				writeError(w, 409, "original_image_pending", "Query the original billing task; generation was not replayed.")
+				return
+			}
+			result, err := ms.imageJobResult(billingJob, input.ResponseFormat)
+			if err != nil {
+				writeError(w, 503, "media_output_unavailable", "Original image output is unavailable.")
+				return
+			}
+			writeJSON(w, 200, result)
+			return
+		}
+	}
 	prompt := mediaIntentPrompt(input.Prompt, "image", input.N, len(refs))
 	requestStarted := time.Now()
 	outputs, err := ms.generator.Generate(r.Context(), account, muse.GenRequest{Kind: "image", Prompt: prompt, Refs: refs, N: input.N})
 	if err != nil {
 		logGatewayFailureForRequest(r, "image_generate", time.Since(requestStarted), err)
 		ms.gateway.mediaAuthError(err)
+		if billingJob != nil {
+			state := "failed"
+			var unknown *muse.NoRetry
+			if errors.As(err, &unknown) || r.Context().Err() != nil {
+				state = "unknown"
+			}
+			_ = ms.finishImageJob(billingJob, state, nil)
+		}
 		mediaError(w, err)
 		return
 	}
 	data := []map[string]any{}
+	fileIDs := []string{}
 	for _, output := range outputs {
 		if !strings.HasPrefix(output.Mime, "image/") {
 			continue
 		}
-		record, err := ms.registerOutput(owner, output)
+		record, err := ms.registerOutput(owner, output, r.Header.Get(billingTaskHeader))
 		if err != nil {
 			continue
 		}
 		item := map[string]any{"file_id": record.ID}
+		addBillingTask(item, record.BillingTaskID)
 		if input.ResponseFormat == "b64_json" {
 			path, _ := ms.filePath(record)
 			file, err := os.Open(path)
@@ -520,12 +598,22 @@ func (ms *mediaService) generateImages(w http.ResponseWriter, r *http.Request) {
 			item["url"] = "/v1/files/" + record.ID + "/content"
 		}
 		data = append(data, item)
+		fileIDs = append(fileIDs, record.ID)
 	}
 	if len(data) == 0 {
+		if billingJob != nil {
+			_ = ms.finishImageJob(billingJob, "unknown", nil)
+		}
 		writeError(w, 409, "media_output_unavailable", "The task may have generated output, but no usable image was retrieved; do not replay automatically.")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"created": time.Now().Unix(), "data": data})
+	if billingJob != nil && ms.finishImageJob(billingJob, "completed", fileIDs) != nil {
+		writeError(w, 503, "media_store_error", "The original image outcome could not be saved; do not regenerate.")
+		return
+	}
+	result := map[string]any{"created": time.Now().Unix(), "data": data}
+	addBillingTask(result, r.Header.Get(billingTaskHeader))
+	writeJSON(w, 200, result)
 }
 
 func idempotencyHash(owner, key string) string {

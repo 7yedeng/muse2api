@@ -199,6 +199,9 @@ func (g *gateway) creativeRoutes(w http.ResponseWriter, r *http.Request) bool {
 			writeError(w, 404, "not_found", "Resource not found.")
 			return true
 		}
+		if !billingTaskMatches(w, r, op.BillingTaskID) {
+			return true
+		}
 		if len(parts) == 4 && parts[3] == "content" {
 			if op.State != "completed" || len(op.OutputFiles) != 1 {
 				writeError(w, 409, "video_not_ready", "The original operation is not complete.")
@@ -336,6 +339,9 @@ func (g *gateway) serveCreativeAPI(w http.ResponseWriter, r *http.Request, owner
 			writeError(w, 404, "not_found", "Original operation not found; no creation was submitted by this lookup.")
 			return
 		}
+		if !billingTaskMatches(w, r, op.BillingTaskID) {
+			return
+		}
 		g.creativeHeaders(w, op)
 		writeJSON(w, 200, g.creativeTurnObject(op))
 		return
@@ -356,6 +362,9 @@ func (g *gateway) serveCreativeAPI(w http.ResponseWriter, r *http.Request, owner
 		op := g.creativeState().turn(owner, parts[3])
 		if op == nil {
 			writeError(w, 404, "not_found", "Turn not found.")
+			return
+		}
+		if !billingTaskMatches(w, r, op.BillingTaskID) {
 			return
 		}
 		if len(parts) == 5 && parts[4] == "recover" {
@@ -394,6 +403,7 @@ func (g *gateway) creativeMeta(op *creativeTurn) map[string]any {
 		confirmed = min(c.Confirmed, op.Revision)
 	}
 	out := map[string]any{"conversation_id": op.Conversation, "turn_id": op.ID, "revision": op.Revision, "confirmed_revision": confirmed, "state": op.State}
+	addBillingTask(out, op.BillingTaskID)
 	if op.Async {
 		out["async"] = true
 	}
@@ -406,6 +416,9 @@ func (g *gateway) creativeHeaders(w http.ResponseWriter, op *creativeTurn) {
 	w.Header().Set("X-Muse-Revision", strconv.FormatInt(op.Revision, 10))
 	w.Header().Set("X-Muse-Confirmed-Revision", fmt.Sprint(m["confirmed_revision"]))
 	w.Header().Set("X-Muse-Turn-State", op.State)
+	if op.BillingTaskID != "" {
+		w.Header().Set(billingTaskHeader, op.BillingTaskID)
+	}
 }
 func (g *gateway) creativeVideo(op *creativeTurn) map[string]any {
 	status := op.State
@@ -416,9 +429,13 @@ func (g *gateway) creativeVideo(op *creativeTurn) map[string]any {
 		status = "in_progress"
 	}
 	out := map[string]any{"id": op.TaskID, "object": "video", "model": "muse-video", "state": op.State, "status": status, "progress": op.Progress, "created_at": op.CreatedAt, "muse": g.creativeMeta(op)}
+	addBillingTask(out, op.BillingTaskID)
 	if op.State == "completed" && len(op.OutputFiles) == 1 {
 		out["file_id"] = op.OutputFiles[0]
 		out["download_url"] = "/v1/videos/" + op.TaskID + "/content"
+		if record := g.media.getFile(op.OutputFiles[0], op.Owner); record != nil {
+			addMediaMetadata(out, record.Width, record.Height, record.Seconds)
+		}
 	}
 	if op.ErrorCode != "" {
 		out["error"] = map[string]string{"code": op.ErrorCode, "message": "Inspect the original creative turn; do not replay generation."}
@@ -451,10 +468,13 @@ func (g *gateway) creativeImage(op *creativeTurn, format string) (map[string]any
 		}
 		data = append(data, item)
 	}
-	return map[string]any{"created": op.CreatedAt, "data": data, "muse": g.creativeMeta(op)}, nil
+	out := map[string]any{"created": op.CreatedAt, "data": data, "muse": g.creativeMeta(op)}
+	addBillingTask(out, op.BillingTaskID)
+	return out, nil
 }
 func (g *gateway) creativeTurnObject(op *creativeTurn) map[string]any {
 	out := map[string]any{"id": op.ID, "object": "muse.turn", "kind": op.Kind, "state": op.State, "muse": g.creativeMeta(op), "created_at": op.CreatedAt, "progress": op.Progress, "references": op.References}
+	addBillingTask(out, op.BillingTaskID)
 	if op.Async {
 		out["async"] = true
 	}
@@ -512,6 +532,8 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 		CID, Endpoint, Input string
 		Revision             int64
 	}{cid, r.URL.Path, mediaFingerprint(input), expected})
+	billingTask := r.Header.Get(billingTaskHeader)
+	fp = billingFingerprint(fp, billingTask)
 	existing, err := g.creativeState().existing(owner, key, fp)
 	if err != nil {
 		creativeError(w, err)
@@ -567,7 +589,7 @@ func (g *gateway) createCreativeMedia(w http.ResponseWriter, r *http.Request, ow
 		writeError(w, 409, "legacy_operation_conflict", "The original legacy operation owns this identity.")
 		return
 	}
-	op, err := g.creativeState().reserveWithAsync(owner, cid, principal, key, fp, r.URL.Path, kind, expected, referenceInfo, max(1, input.N), input.Async)
+	op, err := g.creativeState().reserveWithAsync(owner, cid, principal, key, fp, r.URL.Path, kind, expected, referenceInfo, max(1, input.N), input.Async, billingTask)
 	if err != nil {
 		g.releaseMedia()
 		creativeError(w, err)
@@ -701,7 +723,7 @@ func (g *gateway) runCreative(op *creativeTurn, account *muse.Account, input med
 		if !strings.HasPrefix(output.Mime, op.Kind+"/") {
 			continue
 		}
-		record, e := g.media.registerOutput(op.Owner, output)
+		record, e := g.media.registerOutput(op.Owner, output, op.BillingTaskID)
 		if e != nil {
 			err = e
 			break
