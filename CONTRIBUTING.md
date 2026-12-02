@@ -23,7 +23,7 @@ python -B scripts/audit_release.py
 
 ## PR 和合并
 
-当前默认代码所有者为 [@7yedeng](https://github.com/7yedeng)，规则见 [CODEOWNERS](.github/CODEOWNERS)。面向非管理员贡献者，默认分支的目标保护策略为：
+当前默认代码所有者为 [@anagnoraxis](https://github.com/anagnoraxis)，规则见 [CODEOWNERS](.github/CODEOWNERS)。面向非管理员贡献者，默认分支的目标保护策略为：
 
 - 通过 PR 合入，至少一个有效批准，并要求代码所有者审核。
 - 新提交使旧批准失效；最近一次推送需要另一人批准，未解决的讨论先处理。

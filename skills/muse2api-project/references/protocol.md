@@ -208,7 +208,7 @@ image 和 edit 的 kind 都为 image，原端点由调用方持久保存的操�
 
 ## 10. 账号池与可信结算关联
 
-可选的 [Router](https://github.com/7yedeng/muse2api/tree/main/advanced/router#readme) 位于可信 Relay/Bridge 与独立 Gateway 之间。每个槽位对应独立授权账号、独立数据目录和执行锁。仅新项目分配槽位；原 mcv、turn、file、video、operation 查询和恢复始终回原槽。客户端继续保存项目关联，不指定上游账号；一个 Key 的不同项目可以分配到不同槽，单项目仍串行。已经 ACK、未知或失去响应的操作不得换号重新生成。
+可选的 [Router](https://github.com/anagnoraxis/muse2api/tree/main/advanced/router#readme) 位于可信 Relay/Bridge 与独立 Gateway 之间。每个槽位对应独立授权账号、独立数据目录和执行锁。仅新项目分配槽位；原 mcv、turn、file、video、operation 查询和恢复始终回原槽。客户端继续保存项目关联，不指定上游账号；一个 Key 的不同项目可以分配到不同槽，单项目仍串行。已经 ACK、未知或失去响应的操作不得换号重新生成。
 
 推荐创建项目后携带原 X-Muse-Conversation-Id 上传，再在该项目引用 file-ID。跨槽已有 file-ID 不自动复制；需要迁移时明确选择原本地文件，在目标项目重新上传。同 Key 的项目连续性不等于跨 Key 资源授权；换 Key 不自动继承，也不能用新 Key 重发旧 unknown。
 

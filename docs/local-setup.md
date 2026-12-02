@@ -11,7 +11,7 @@
 安装 Git、与 `go.mod` 兼容的 Go、Python 3.10+。在自己选择的工作目录执行：
 
 ```sh
-git clone https://github.com/7yedeng/muse2api.git
+git clone https://github.com/anagnoraxis/muse2api.git
 cd muse2api
 python scripts/init_config.py
 python scripts/run.py --check

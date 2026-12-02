@@ -21,7 +21,7 @@ MIT 许可适用于本项目有权许可的代码，不能替代 Meta 服务授�
 需要 Go（最低版本以 `go.mod` 为准）、Python 3.10+，以及能正常登录并使用 Muse 的 Chrome 或 Edge。以下步骤不会购买、注册或解除上游账号限制。
 
 ```sh
-git clone https://github.com/7yedeng/muse2api.git
+git clone https://github.com/anagnoraxis/muse2api.git
 cd muse2api
 python scripts/init_config.py
 python scripts/run.py

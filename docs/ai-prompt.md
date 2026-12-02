@@ -7,7 +7,7 @@
 ```text
 请根据 Muse2API 当前仓库，为我的环境整理并在授权范围内执行完整 SOP。
 
-仓库：https://github.com/7yedeng/muse2api
+仓库：https://github.com/anagnoraxis/muse2api
 
 我的目标：[仅获取 SOP / 本机安装使用 / 部署到自己的服务器和域名 / 接入 Sub2API 或 New API / 调用已有 API，可多选]
 系统与终端：[例如 Windows + PowerShell，或 Linux + bash]

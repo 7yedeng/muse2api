@@ -16,7 +16,7 @@ DOCUMENTS = {
 def rendered(source: str) -> str:
     for original, target in DOCUMENTS.items():
         source = source.replace("](" + original, "](" + target)
-    source = source.replace("](../advanced/router/README.md)", "](https://github.com/7yedeng/muse2api/tree/main/advanced/router#readme)")
+    source = source.replace("](../advanced/router/README.md)", "](https://github.com/anagnoraxis/muse2api/tree/main/advanced/router#readme)")
     return source
 
 
